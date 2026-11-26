@@ -1,0 +1,267 @@
+# Showdown Planner — Verificación por email y seguridad de cuentas
+
+> Registro con verificación por email, verificación de cada inicio de sesión con un código, recuperación y cambio de contraseña, cambio de email y borrado de cuenta, según el código desplegado en **https://showdownplanner.com**. Sin claves, secretos ni datos privados.
+
+---
+
+## 1. Resumen
+
+| Flujo | Qué recibe el usuario por email | Validez | Intentos |
+|---|---|---|---|
+| Registro | Enlace de verificación | 15 min (el registro pendiente se guarda 24 h para poder reenviarlo) | 5 contraseñas erróneas al confirmar |
+| Inicio de sesión | Código de 6 dígitos | 10 min | 5 por código |
+| Olvidé mi contraseña | Enlace de restablecimiento | 15 min, un solo uso | — |
+| Cambio de contraseña (con sesión) | Código de 6 dígitos | 10 min | 5 por código |
+| Cambio de email | Enlace a la nueva dirección + aviso a la antigua | 15 min (enlace); 7 días (deshacer) | — |
+| Borrado de cuenta | Código de 6 dígitos | 10 min | 5 por código |
+| Avisos de seguridad | Contraseña cambiada, email cambiado, cuenta borrada | — | — |
+
+Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**.
+
+---
+
+## 2. Registro
+
+### 2.1 Formulario
+
+| Campo | Reglas |
+|---|---|
+| Username | 3–20 caracteres; solo letras, números, `-` y `_`. Único sin distinguir mayúsculas. No se puede cambiar después. |
+| Email | Formato válido, máx. 254 caracteres, se guarda en minúsculas. Se rechazan los **dominios de email desechables** (también sus subdominios). |
+| Contraseña | 8–128 caracteres, al menos una letra y un número. |
+| Edad | Casilla obligatoria "tengo 14 años o más" (art. 7 LOPDGDD). No se pide la fecha de nacimiento. |
+| Anti-bots | **Cloudflare Turnstile** obligatorio y un campo trampa (*honeypot*) oculto. |
+
+### 2.2 Flujo (`POST /api/auth/register`)
+
+```
+Formulario ─► honeypot ─► Turnstile ─► validación ─► dominio desechable ─► username libre
+          ─► hash argon2id de la contraseña (siempre, para igualar tiempos)
+          ─► ¿el email ya tiene cuenta?
+                 sí → email "ya tienes una cuenta" (no se crea nada)
+                 no → PendingRegistration + email con enlace de verificación
+          ─► respuesta 202 "verification_sent" (idéntica en ambos casos)
+```
+
+- **No se crea el `User` hasta verificar**: mientras tanto existe un `PendingRegistration` con la contraseña ya hasheada y el hash del token.
+- El username queda **reservado solo mientras el enlace es válido** (15 min).
+- La respuesta es **la misma** tanto si el email ya tiene cuenta como si no, así que el formulario no sirve para averiguar qué emails están registrados. Decir que un username está ocupado sí está permitido, porque los perfiles son públicos.
+- Si un bot rellena el honeypot, recibe la respuesta normal sin que se haga nada.
+
+### 2.3 Verificación (`/verify`)
+
+1. El email enlaza a `/verify?token=…`. Abrir el enlace **no verifica nada**: la página hace un `POST` (para que los escáneres de enlaces de los clientes de correo no lo consuman).
+2. `POST /api/auth/verify/preview` muestra el username y el email del registro.
+3. El usuario **vuelve a escribir su contraseña** (`POST /api/auth/verify`). Así se demuestra que es quien se registró y no solo alguien que lee ese buzón.
+4. Cada intento consume uno de los **5 permitidos** en una única sentencia `UPDATE` atómica (los intentos simultáneos no se saltan el límite). Al quinto fallo se borra el registro pendiente y hay que registrarse de nuevo.
+5. Si es correcta, en una transacción se consume el enlace, se comprueba que nadie haya cogido el username o el email entretanto y se crea el `User` con rango BASIC.
+6. Se inicia sesión directamente (buzón y contraseña ya demostrados) y, si el usuario lo marca, se recuerda el dispositivo.
+
+Si el enlace ha caducado, la página ofrece reenviarlo (`POST /api/auth/resend-verification`), lo que funciona mientras el registro pendiente siga guardado (24 h). Cada reenvío invalida el enlace anterior.
+
+---
+
+## 3. Inicio de sesión con código por email
+
+Cada inicio de sesión desde un navegador que no es de confianza necesita **contraseña + código por email**.
+
+### 3.1 Primer paso: contraseña (`POST /api/auth/login`)
+
+- Se entra con **username o email** (`identifier`) y contraseña, y opcionalmente "Remember me".
+- Si no existe la cuenta, se ejecuta igualmente argon2 contra un hash ficticio para que "no existe" y "contraseña incorrecta" tarden lo mismo. El error es siempre genérico: *"Incorrect username/email or password."*
+- **Turnstile tras fallos**: después de **5 fallos en 15 minutos** sobre el mismo identificador (desde cualquier IP), el login exige además Turnstile. **No se bloquea la cuenta**, para que su dueño pueda seguir entrando, pero un bot repartido entre muchas IPs se frena. El contador va por identificador tal y como se escribe, exista o no la cuenta, para no revelar cuáles existen.
+- Si la contraseña es correcta:
+  - **dispositivo de confianza** → sesión iniciada directamente;
+  - si no → se genera un código, se envía por email y se responde `code_required` con el email enmascarado (`a***@dominio.com`).
+
+### 3.2 El código
+
+| Propiedad | Valor |
+|---|---|
+| Formato | **6 dígitos** (`000000`–`999999`), generados con `crypto.randomInt` |
+| Validez | **10 minutos** |
+| Intentos | **5 por código**; al quinto fallo el código se borra y hay que volver a iniciar sesión |
+| Almacenamiento | Nunca en claro: `HMAC-SHA256(CODE_SECRET, id + ":" + código)`. El id de la fila entra en el HMAC, así que un hash copiado a otra fila no sirve |
+| Comparación | En tiempo constante (`timingSafeEqual`) |
+| Vigencia | Solo vale el código más reciente; pedir otro invalida el anterior |
+| Atado al navegador | Cookie `login_challenge` (HttpOnly, ruta `/api/auth/login`) con un token aleatorio cuyo hash se guarda con el código. El código solo funciona en el navegador que pasó el primer paso |
+| Email | Asunto sin el código (para que no aparezca en la pantalla de bloqueo); el cuerpo indica el navegador que lo pidió |
+
+Al escribirlo se ignoran los espacios (vale "123 456" pegado del email).
+
+### 3.3 Segundo paso (`POST /api/auth/login/verify-code`)
+
+- Cada intento consume uno de los 5 en un `UPDATE` atómico que solo tiene éxito mientras queden intentos; los intentos en paralelo no consiguen más de 5 entre todos.
+- Si es correcto, se borra el código (comprobando también el hash, para que un código sustituido por un reenvío no valga) y se inicia sesión.
+- Opciones:
+  - **`remember`** (sesión larga): 30 días con cookie persistente; sin ella, cookie de sesión del navegador y caducidad en el servidor a las 24 h.
+  - **`rememberDevice`**: el navegador pasa a ser de confianza durante 30 días.
+
+### 3.4 Reenviar el código (`POST /api/auth/login/resend-code`)
+
+Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y los 10 minutos.
+
+### 3.5 Dispositivos de confianza
+
+- Cookie `trusted_device` (HttpOnly, ruta `/api/auth`) con un token aleatorio de 32 bytes; en la base de datos solo va su SHA-256.
+- Validez de **30 días**. Permite **saltarse el código, nunca la contraseña**.
+- La cookie de otro usuario en el mismo navegador no cuenta.
+- En **Settings** se ven y se revocan uno a uno o todos (`GET/DELETE /api/auth/devices`).
+
+---
+
+## 4. Contraseñas
+
+### 4.1 Olvidé mi contraseña
+
+1. `POST /api/auth/password/forgot` con el email y **Turnstile**.
+2. Si hay cuenta → enlace de restablecimiento de **15 minutos y un solo uso** (el anterior deja de valer). Si solo hay un registro pendiente sin verificar → se reenvía el enlace de verificación. Si no hay nada → no se envía nada.
+3. La respuesta es siempre **202 `reset_sent`**, exista o no la cuenta.
+4. `/reset-password?token=…` → `POST /api/auth/password/reset` con la nueva contraseña (mismas reglas que en el registro).
+5. En una transacción: se cambia el hash y se cierran **todas las sesiones**, se borran **todos los dispositivos de confianza**, códigos y enlaces pendientes y cualquier cambio de email en curso.
+6. Se envía el aviso **"Your password has changed"** y el usuario vuelve al login, que pedirá código porque todos los dispositivos se han revocado.
+
+### 4.2 Cambio de contraseña con sesión iniciada
+
+1. `POST /api/auth/password/change/request` con la **contraseña actual** → se envía un **código de 6 dígitos** (10 min, 5 intentos). Llamarlo otra vez equivale a reenviar.
+2. `POST /api/auth/password/change/confirm` con el código y la nueva contraseña. La nueva contraseña se valida antes de gastar un intento del código.
+3. En una transacción: se cambia el hash, se cierran **las demás sesiones** (la actual se mantiene), se revocan los demás dispositivos de confianza y se cancelan enlaces de restablecimiento y cambios de email pendientes.
+4. Aviso por email de que la contraseña ha cambiado.
+
+---
+
+## 5. Cambio de email
+
+1. `POST /api/auth/email/change/request` con la nueva dirección y la **contraseña actual**.
+2. Se envía un **enlace de 15 minutos y un solo uso a la nueva dirección**, y un aviso a la actual de que se ha pedido el cambio.
+3. El email **solo cambia al confirmar** desde `/confirm-email` (con un `POST`, nunca solo por abrir el enlace).
+   - Si se confirma en el navegador donde hay sesión, esa sesión y ese dispositivo se mantienen; si no, se cierran todas las sesiones y se revocan todos los dispositivos.
+   - Se anulan los códigos y enlaces enviados a la dirección antigua.
+4. La dirección antigua recibe **"Your email has changed"** con un enlace **"deshacer" válido 7 días** (`/undo-email`). Usarlo devuelve la cuenta a esa dirección, cierra todas las sesiones, revoca los dispositivos y lleva a elegir una contraseña nueva. En una cadena de cambios, la dirección original conserva la última palabra.
+
+---
+
+## 6. Borrado de cuenta
+
+Desde **Settings**: contraseña actual → **código de 6 dígitos** por email (10 min, 5 intentos) → confirmación. Se borran los equipos, sesiones, dispositivos, propuestas pendientes y todos los tokens. La fila del usuario se conserva como **"Deleted user"**, sin email ni contraseña, para que sus mensajes del foro no dejen huecos en los hilos. Se envía un aviso final de cuenta borrada.
+
+---
+
+## 7. Rate limiting y límites
+
+Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por todas las instancias de Vercel. Si Redis falla, las peticiones **se dejan pasar** (`passOnStoreError`) en vez de tumbar la API. Al superar un límite, la API responde **429** con *"Too many attempts. Please wait a few minutes and try again."* y las cabeceras estándar `RateLimit` (draft-8).
+
+### 7.1 Autenticación
+
+| Acción | Límite | Clave |
+|---|---|---|
+| Login fallido | 10 / 15 min (solo cuentan los fallos) | IP |
+| Login: Turnstile obligatorio | Desde 5 fallos / 15 min | Identificador escrito |
+| Códigos de login enviados | 5 / 15 min | Cuenta |
+| Comprobar código de login | 10 / 15 min (además de 5 por código) | IP |
+| Reenviar código de login | 1 / min y 5 / hora | Usuario |
+| Registro | 5 / hora | IP |
+| Verificar registro (preview + verify) | 20 / 15 min | IP |
+| Reenviar verificación | 10 / hora | IP |
+| Olvidé mi contraseña | 10 / hora | IP |
+| Restablecer contraseña | 20 / 15 min | IP |
+| Cambio de contraseña: contraseña actual errónea | 5 / 15 min | Usuario |
+| Cambio de contraseña: códigos enviados | 1 / min y 5 / hora | Usuario |
+| Cambio de contraseña: confirmar | 10 / 15 min | Usuario |
+| Cambio de email: contraseña errónea / peticiones | 5 / 15 min · 10 / hora | Usuario |
+| Cambio de email: preview + confirm | 20 / 15 min | IP |
+| Deshacer cambio de email | 20 / 15 min | IP |
+| Borrado de cuenta | 5 fallos / 15 min · códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
+
+### 7.2 Límites de envío de email
+
+| Límite | Valor | Notas |
+|---|---|---|
+| Por destinatario | **3 emails / hora** a la misma dirección | No aplica a los códigos pedidos por un usuario ya identificado (login, cambio de contraseña, borrado), que tienen sus propios límites por usuario, ni a los avisos de seguridad tras un cambio autenticado |
+| Tope diario propio | `MAIL_DAILY_LIMIT` (380 por defecto), por fecha UTC | Por debajo de la cuota gratuita del proveedor |
+| Reserva para emails críticos | Los emails de registro (prioridad *normal*) se cortan al **75 %** del tope diario | Así siempre queda margen para códigos de login, contraseñas y avisos de seguridad (prioridad *alta*) |
+
+Si se alcanza el tope diario, los formularios públicos responden igual que siempre; solo los códigos que el usuario está esperando devuelven **503** *"We can't send you the code right now"*.
+
+### 7.3 Bloqueos
+
+- **No hay bloqueo de cuenta por contraseña**: tras 5 fallos se exige Turnstile, y el límite por IP frena los ataques desde una sola máquina.
+- **Códigos**: al quinto intento erróneo el código se destruye y hay que pedir otro (y, en el login, volver a poner la contraseña).
+- **Registro pendiente**: al quinto intento erróneo de contraseña en `/verify` se borra.
+- **Turnstile** falla cerrado en producción: si falta la clave o Cloudflare no responde, la acción devuelve 503 en vez de saltarse la comprobación.
+
+---
+
+## 8. Envío con Brevo
+
+- El backend envía por **SMTP con nodemailer**. El proveedor principal es **Brevo** (`SMTP_URL`) y hay un **proveedor de respaldo opcional** (`SMTP_URL_FALLBACK`) que se prueba una vez si el principal falla. Cambiar de proveedor es solo configuración.
+- **Remitente**: una dirección *no-reply* del dominio **showdownplanner.com** (`MAIL_FROM`). El dominio está autenticado en el proveedor con **SPF y DKIM** (y DMARC recomendado), con los registros DNS en Cloudflare.
+- **Envío en segundo plano**: la petición no espera al proveedor. En Vercel se usa `waitUntil` (`@vercel/functions`) para que la función no se congele antes de que salga el email. Así el tiempo de respuesta no revela si se ha enviado un email.
+- Los errores de envío se registran en los logs, sin mostrarlos al usuario ni incluir códigos o enlaces.
+- En producción, si falta `SMTP_URL`, el email **no se envía** y solo se registra el asunto (nunca se escriben códigos ni enlaces en los logs).
+- Los enlaces de los emails se construyen con `PUBLIC_URL` (https obligatorio en producción).
+
+### Plantillas
+
+| Email | Prioridad |
+|---|---|
+| Confirm your Showdown Planner account (enlace de registro) | Normal |
+| You already have a Showdown Planner account (registro con un email existente, con enlace a "olvidé mi contraseña") | Normal |
+| Your Showdown Planner login code | Alta |
+| Reset your Showdown Planner password | Alta |
+| Your code to change your Showdown Planner password | Alta |
+| Your Showdown Planner password has changed | Alta |
+| Confirm your new Showdown Planner email / aviso de cambio solicitado | Alta |
+| Your Showdown Planner email has changed (con enlace para deshacer) | Alta |
+| Your code to delete your Showdown Planner account / Your account has been deleted | Alta |
+
+---
+
+## 9. Medidas de seguridad
+
+### 9.1 Contraseñas
+
+- **argon2id** con los parámetros recomendados por OWASP (19 MiB de memoria, 2 iteraciones, paralelismo 1), en formato PHC con sal incluida.
+- Hash ficticio cuando la cuenta no existe, para igualar tiempos.
+- El hash se calcula también cuando el registro es con un email existente, para que el tiempo de respuesta no lo delate.
+
+### 9.2 Tokens y códigos
+
+| Elemento | Generación | Se guarda |
+|---|---|---|
+| Sesión, dispositivo de confianza, enlaces de email, challenge de login | 32 bytes aleatorios (base64url) | Solo **SHA-256** |
+| Código de 6 dígitos | `crypto.randomInt` | **HMAC-SHA256** con `CODE_SECRET` y el id de la fila |
+| Ticket de tirada shiny | Firmado con HMAC (propósito separado) | Id del ticket usado, hasta que caduque |
+
+Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar `CODE_SECRET` invalida los códigos pendientes y los tickets shiny, pero no afecta a sesiones, contraseñas ni equipos guardados.
+
+### 9.3 Sesiones y cookies
+
+| Cookie (producción) | Atributos | Duración |
+|---|---|---|
+| `__Host-sp_session` | HttpOnly, Secure, SameSite=Lax, Path=/ | 30 días con "Remember me"; si no, hasta cerrar el navegador (24 h máx. en el servidor) |
+| `__Secure-trusted_device` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth | 30 días |
+| `__Secure-login_challenge` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/login | 10 min |
+
+- Sesiones de servidor en PostgreSQL; las caducadas se borran al leerlas y en la limpieza diaria.
+- `lastUsedAt` se actualiza como mucho una vez por hora.
+- En **Settings** se ven las sesiones abiertas y se pueden cerrar una a una o todas las demás. Los admins pueden cerrar todas las sesiones de un usuario.
+
+### 9.4 Otras defensas
+
+- **CSRF**: cookies `SameSite=Lax` y rechazo (403) de las peticiones que modifican datos desde un `Origin` no permitido.
+- **Cabeceras**: `helmet` en la API; CSP estricta, `X-Frame-Options: DENY`, `nosniff` y `Referrer-Policy` en la web (`vercel.json`).
+- **Validación** con Zod de todos los cuerpos, cuerpo JSON máximo de 20 kB y longitudes máximas en tokens y cookies.
+- **Condiciones de carrera**: consumo de enlaces y códigos en transacciones o `UPDATE`/`DELETE` condicionados; intentos contados de forma atómica.
+- **No enumeración de cuentas**: respuestas idénticas en registro, reenvío y "olvidé mi contraseña"; el contador de Turnstile no distingue cuentas existentes.
+- **Arranque seguro**: en producción la API no arranca sin `CODE_SECRET` (32+ caracteres) o con orígenes que no sean `https://`.
+- **Retención**: registros pendientes 24 h; códigos, enlaces, sesiones y dispositivos caducados se borran en la limpieza diaria (Vercel Cron).
+
+---
+
+## 10. Pendiente / próximas mejoras
+
+No hay funciones de este flujo previstas y sin implementar en el código actual. Comportamientos que conviene tener presentes:
+
+- **Sin bloqueo de cuenta** tras fallos de contraseña (decisión deliberada: Turnstile + límites por IP).
+- El **proveedor SMTP de respaldo** está soportado en el código, pero es opcional: solo actúa si se configura `SMTP_URL_FALLBACK`.

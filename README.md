@@ -1,0 +1,245 @@
+# Showdown Planner
+
+> **Nota:** el código fuente de Showdown Planner es privado. Este repositorio solo contiene la
+> documentación del proyecto. La web está en funcionamiento en **https://showdownplanner.com**.
+
+Aplicación web para crear, analizar, generar y compartir equipos de Pokémon competitivo, con las
+reglas de cada generación y modalidad tal como las aplica el validador de
+[Pokémon Showdown](https://pokemonshowdown.com/). Es el Trabajo de Fin de Grado del ciclo de
+Desarrollo de Aplicaciones Web.
+
+En producción en **https://showdownplanner.com** (Vercel + Neon). La aplicación es gratuita; las
+donaciones voluntarias de la página Support no desbloquean nada.
+
+## Documentación
+
+| Documento | Contenido |
+| --- | --- |
+| [Especificación completa](Showdown_Planner_Especificacion_Completa.md) | Descripción general, stack, arquitectura, modelo de datos, funcionalidades, rangos, diseño, API y despliegue. |
+| [Modalidades competitivas](Showdown_Planner_Modalidades_Competitivas.md) | Formatos y generaciones, criterio de legalidad, recomendaciones de sets y validaciones de equipo. |
+| [Verificación por email](Showdown_Planner_Verificacion_Email.md) | Registro, código de inicio de sesión, contraseñas, cambio de email, rate limiting y medidas de seguridad. |
+
+## Qué permite hacer
+
+- **Crear equipos** para cualquier generación (I–IX) y formato (Smogon, VGC, Battle Stadium, Little
+  Cup, Monotype, National Dex…), con los sets recomendados de Smogon o con sets propios que se
+  validan igual que en Showdown (movimientos, habilidades, eventos, Poder Oculto, objetos que fuerzan
+  una forma…). Las Megas de Legends: Z-A están importadas, pero ningún formato las permite todavía
+  (Showdown las marca como "Future").
+- **Analizar** cada equipo: debilidades compartidas, resistencias, cobertura ofensiva y una
+  puntuación (Team Score) con los pesos de la especificación.
+- **Generar equipos** automáticamente: el primer Pokémon al azar y el resto elegidos para
+  complementarlo, siempre legales en el formato.
+- **Importar y exportar** en el formato de texto de Showdown, y enlazar a su calculadora de daño.
+- **Versiones** de cada equipo, comparación entre versiones o equipos, equipos públicos e imagen
+  descargable de cada equipo.
+- **Shiny cosmético**: la tirada se hace en el servidor al añadir cada Pokémon, con una probabilidad
+  que depende del rango, y llega con un ticket firmado para que el navegador no pueda inventársela.
+- **Equipo del día** en la landing: un equipo público que cambia cada medianoche (hora de Madrid).
+- **Cuentas** con verificación por email, inicio de sesión en dos pasos (código de 6 dígitos por
+  email) y dispositivos de confianza; **rangos**, **foro** con moderación, propuestas de sets y un
+  panel de administración.
+
+### Rangos
+
+Se asignan a mano (un admin desde el panel, o un script de consola) y cada uno hereda los permisos
+del anterior.
+
+| Rango | Equipos guardados | Qué añade |
+| --- | --- | --- |
+| Basic | 3 | Rango por defecto: planificador, generador, foro y panel. |
+| Premium | 3 | Solo cosmético (un agradecimiento): aspecto del perfil y el triple de probabilidad de shiny. Sin estadísticas avanzadas. |
+| Contributor | 20 | Estadísticas avanzadas y propuestas de sets. |
+| Moderator | 50 | Moderación del foro. |
+| Admin | Sin límite | Usuarios, rangos, sets, propuestas, apelaciones y estadísticas del sistema. |
+
+## Stack
+
+| Parte | Tecnología |
+| --- | --- |
+| Frontend | React 19, React Router 7, Vite 7. CSS propio, sin framework de estilos. |
+| Backend | Node.js 24, Express 5, Zod 4 (validación), argon2 (contraseñas), Nodemailer (correo), resvg (imágenes de equipos). |
+| Base de datos | PostgreSQL con Prisma ORM 7 (`@prisma/adapter-pg`): Neon en producción, PostgreSQL 17 en Docker. Prisma se mantiene en la versión 7: la 8 rompe `migrate dev`. |
+| Caché de límites | Redis para los contadores de rate limit y de emails: Upstash en producción, Redis 8 en Docker. Opcional en local (sin él, los contadores viven en memoria). |
+| Diseño | Tema claro y oscuro con tokens CSS generados desde una única paleta compartida. Fuentes autoalojadas: Schibsted Grotesk (títulos), Geist (texto) y Geist Mono (etiquetas y números). Animaciones con GSAP. |
+| Tests | `node:test` en el backend (contra una base de datos real), Vitest + Testing Library + jsdom en el frontend. |
+| Producción | Vercel (web estática y la API como Vercel Function, región `fra1`, cron diario de limpieza), Neon (PostgreSQL), Upstash (Redis), Brevo (SMTP) y Cloudflare (DNS y Turnstile). Hay además una alternativa autoalojada con Docker Compose: Caddy (HTTPS con Let's Encrypt), nginx, API, PostgreSQL, Redis y copias de seguridad diarias. |
+| Servicios externos | PokéAPI (datos e imágenes de Pokémon, que se cargan en vivo y nunca se guardan en el repo), datos de Pokémon Showdown y de Smogon (vía el proyecto pkmn), Cloudflare Turnstile (anti-bots), un proveedor SMTP (Brevo, con un segundo proveedor de respaldo opcional). |
+
+## Desarrollo y tests (resumen)
+
+El proyecto se desarrolla con Node.js 24 y Docker, que levanta PostgreSQL y Mailpit (un buzón de
+correo de pruebas). Cada parte usa ficheros de variables de entorno propios que no se versionan. La
+base de datos se crea con las migraciones de Prisma y se llena con scripts de importación (ver [Datos](#datos)).
+
+Los tests del backend usan una base de datos dedicada (`*_test`), que se vacía en cada ejecución, y
+un buzón de correo en memoria; nunca llaman a Turnstile. Los del frontend cubren componentes,
+páginas y las reglas compartidas.
+
+## Datos
+
+Los datos de Pokémon no se escriben a mano: se importan con scripts que se pueden repetir sin
+duplicar nada.
+
+| Script | Qué hace |
+| --- | --- |
+| `data:formats` | Carga generaciones, rulesets, modalidades, metajuegos, regulaciones, reglas de equipo, banlists y cláusulas a partir de un catálogo propio y de las definiciones de formatos de Showdown. Va primero: los metajuegos deciden qué sets se descargan. |
+| `data:import` | Importa el catálogo de Pokémon (PokéAPI), sus formas Mega y Primal, evoluciones y tiers (Showdown) y los sets recomendados de Smogon. Después ejecuta también los scripts de movimientos, learnsets, habilidades e IVs de evento. No toca los sets editados o creados desde el panel. |
+| `data:moves` | Todos los movimientos de Showdown, para que el editor de sets ofrezca también los que ningún set de Smogon usa. |
+| `data:learnsets` | Learnsets, habilidades y objetos por generación, eventos de los Pokémon que solo se obtienen por evento y el objeto que necesita cada forma que lo requiere. |
+| `data:abilities` | Asigna habilidad a los sets de Smogon que no la indican (la única posible, la más usada o la primera) y anota cómo se dedujo. |
+| `data:event-ivs` | Ajusta los IVs de los sets que deben venir de un evento y calcula si el set obliga a que el Pokémon sea shiny o a que no lo sea. |
+| `data:disposable` | Actualiza la lista de dominios de correo desechables que el registro rechaza. |
+| `user:role` | Cambia el rango de un usuario (la única forma de crear el primer admin). |
+| `forum:seed` | Publica los temas fijados de "Getting Started" del foro. |
+| `teams:rescore` | Recalcula el Team Score de todas las versiones guardadas tras un cambio en el análisis. |
+| `og-image` | Regenera la imagen de vista previa de los enlaces con la paleta del tema claro. |
+
+**Colores.** La paleta de los dos temas se escribe en un único sitio; de ahí salen los tokens CSS,
+las imágenes de los equipos compartidos y la vista previa de los enlaces. Un test falla si los
+tokens y la paleta no coinciden.
+
+## Estructura de carpetas
+
+Resumen de la organización del código (privado):
+
+```
+.
+├── api/index.js            entrada de la Vercel Function: exporta la app de Express
+├── vercel.json             build, rewrites, cabeceras de seguridad (CSP) y cron de Vercel
+├── backend/                API (Express)
+│   ├── src/
+│   │   ├── app.js          monta middlewares y routers bajo /api
+│   │   ├── server.js       arranque, limpieza periódica y apagado (fuera de Vercel)
+│   │   ├── config.js       configuración a partir de las variables de entorno
+│   │   ├── auth/           registro, login en dos pasos, sesiones, dispositivos, contraseñas, cambio de email, borrado de cuenta
+│   │   ├── teams/          equipos, versiones, estadísticas, tiradas de shiny
+│   │   ├── generator/      Generate Team en worker threads
+│   │   ├── formats/        configuración de cada formato y pool legal
+│   │   ├── pokemon/        catálogo, sets, sets propios, importación desde Showdown
+│   │   ├── share/          vistas previas Open Graph e imagen PNG de los equipos públicos
+│   │   ├── forum/, moderation/, contributions/, users/, admin/
+│   │   ├── middleware/     sesión, roles, origen, modo mantenimiento, errores
+│   │   └── lib/            correo, límites, contadores, Redis, limpieza, pool de workers…
+│   ├── prisma/             esquema, migraciones y datos semilla
+│   ├── scripts/            importación de datos y utilidades de consola
+│   ├── test/               tests de la API
+│   └── assets/fonts/       fuentes (OFL) para dibujar las imágenes de los equipos
+├── frontend/               SPA (React + Vite)
+│   └── src/
+│       ├── pages/          landing, autenticación, Support, legal, mantenimiento
+│       ├── create/         Create Team y edición de equipos
+│       ├── generate/       Generate Team
+│       ├── teams/          páginas de equipos, comparación, equipos públicos
+│       ├── panel/          panel del usuario, moderación y administración
+│       ├── forum/, users/, formats/
+│       ├── components/     componentes compartidos
+│       ├── lib/            cliente de la API y utilidades
+│       └── styles/         tokens y estilos globales
+├── shared/                 reglas del juego comunes a frontend y backend
+│   ├── rules/              validación de equipos y sets, banlists, cláusulas, validadores especiales
+│   ├── analysis.js         análisis y Team Score
+│   ├── generator.js        algoritmo de Generate Team
+│   ├── showdown.js         exportar e importar texto de Showdown
+│   └── formes.js, typechart.js, abilities.js, compare.js, insights.js, sets.js, team.js…
+└── configuración de Docker Compose, Caddy y copias de seguridad (alternativa autoalojada)
+```
+
+## Arquitectura
+
+Producción (Vercel):
+
+```
+Navegador ──HTTPS──> Vercel ──/*────> sitio estático (frontend/dist)
+                            └─/api/*─> Vercel Function (Express) ──> Neon (PostgreSQL)
+                                          │                     ├──> Upstash (Redis: rate limits)
+                                          │                     └──> Brevo (SMTP)
+                                          └─ worker threads (Generate Team)
+Vercel Cron (diario) ──> GET /api/cron/cleanup
+```
+
+Alternativa autoalojada (Docker Compose):
+
+```
+Navegador ──HTTPS──> Caddy ──> nginx ──/api──> API (Express) ──> PostgreSQL
+                                 │                 │  └──────────> Redis (rate limits)
+                                 └─ sitio estático  └─ worker threads (Generate Team)
+```
+
+**Frontend.** Una SPA en React servida como estáticos. Habla con la API por `/api` en el mismo
+origen, así la cookie de sesión es de primera parte. Las páginas se cargan bajo demanda. Las
+imágenes de los Pokémon se piden a PokéAPI desde el navegador.
+
+**Backend.** Una API REST en Express, organizada por dominios (`auth`, `teams`, `generator`…), cada
+uno con su router. Toda entrada se valida con Zod, y los errores salen como JSON desde un único
+manejador. La sesión es una cookie `httpOnly` con un token aleatorio del que solo se guarda el hash;
+el login pide además un código por email salvo en un dispositivo de confianza. Hay límites de
+peticiones por IP y por usuario, comprobación de origen, Helmet y modo mantenimiento.
+
+**Shared.** Las reglas del juego están en JavaScript puro, sin dependencias: tabla de tipos por
+generación, validación de equipos y sets, análisis, generador, import/export de Showdown y formas.
+El frontend las usa para responder al instante mientras se construye un equipo, y el backend
+**vuelve a validarlo todo antes de guardar**: nunca se fía del resultado del navegador. La
+referencia de qué es legal es siempre el validador de Showdown.
+
+**Base de datos.** PostgreSQL con Prisma 7 y migraciones versionadas. Los grandes bloques del
+esquema son:
+
+- Usuarios y seguridad: `User`, `Session`, `PendingRegistration`, `EmailCode`, `TrustedDevice`,
+  `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`.
+- Catálogo: `Pokemon`, `PokemonTier`, `Move`, `Item`, `Ability`, `Learnset`, `PokemonSet`,
+  `SetProposal`.
+- Formatos: `Generation`, `GameRuleset`, `BattleFormat`, `Metagame`, `Regulation`, `FormatRules`,
+  `FormatRestriction`, `Clause`, `MetagameClause`.
+- Equipos: `Team`, `TeamVersion`, `TeamPokemon` (cada versión guarda su propia copia de los sets) y
+  `UsedShinyTicket`.
+- Foro: `ForumCategory`, `ForumTopic`, `ForumPost`, `ForumLike`, `ForumReport`, `ForumRestriction`,
+  `ForumAppeal`.
+
+**Workers y tareas en segundo plano.**
+
+- *Generate Team* se ejecuta en worker threads: un equipo de un formato grande cuesta medio segundo
+  de CPU, que en el hilo principal bloquearía al resto de peticiones. Si la cola se llena, la API
+  responde 503.
+- La *limpieza* se ejecuta una vez al día en Vercel (Vercel Cron llama a `GET /api/cron/cleanup`) y
+  cada hora dentro de la API en la versión autoalojada: borra sesiones, códigos, enlaces y tickets
+  caducados, y aplica los plazos de conservación de la política de privacidad (registros sin
+  confirmar, mensajes eliminados, propuestas decididas, registros de moderación).
+- Los emails se envían en segundo plano (en Vercel, con `waitUntil`), para que la respuesta no
+  dependa del proveedor de correo.
+
+## Despliegue
+
+### Vercel + Neon (producción)
+
+Un solo proyecto de Vercel: la web compilada se sirve como estática y todo `/api/*` va a una
+función que exporta la app de Express. Así web y API comparten dominio y las cookies de sesión son
+de primera parte. La base de datos es PostgreSQL en Neon y los contadores de rate limit y de emails
+van a Redis (Upstash), porque en serverless cada instancia tiene su propia memoria.
+
+- **Neon** da dos conexiones: la *pooled*, que usa la aplicación, y la *directa*, que usa la CLI de
+  Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
+  desplegar código que traiga migraciones nuevas.
+- **Limpieza:** Vercel Cron llama una vez al día a `GET /api/cron/cleanup` con un secreto propio.
+- **IP real:** Vercel reescribe `X-Forwarded-For` con la IP del visitante, que es la que usan los
+  límites de peticiones.
+- **Variables de entorno** (solo nombres; los valores se configuran en Vercel y nunca se versionan):
+  `DATABASE_URL`, `NODE_ENV`, `CLIENT_ORIGIN`, `PUBLIC_URL`, `TRUST_PROXY`, `CODE_SECRET`,
+  `CRON_SECRET`, `REDIS_URL`, `SMTP_URL`, `SMTP_URL_FALLBACK` (opcional), `MAIL_FROM`,
+  `MAIL_DAILY_LIMIT` (opcional), `TURNSTILE_SECRET_KEY` y, para el build del frontend,
+  `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
+- **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
+  (SPF y DKIM) para enviar desde una dirección propia.
+- Lo que aún no funciona en Vercel: la vista previa propia de cada equipo al compartir
+  `/teams/:id` (en la versión autoalojada la monta nginx). Esas páginas muestran la vista previa
+  genérica.
+
+### Docker Compose (autoalojado)
+
+Existe también una pila completa para un servidor propio: Caddy (único servicio con puertos
+abiertos, HTTPS automático con Let's Encrypt y HSTS), nginx (estáticos, proxy de `/api` y vistas
+previas de los equipos), la API, PostgreSQL, Redis y un servicio de copias de seguridad diarias con
+`pg_dump`. La API aplica las migraciones pendientes al arrancar.
+
+En ambos despliegues, el modo mantenimiento hace que la API responda 503 y la web muestre la página
+de mantenimiento.
