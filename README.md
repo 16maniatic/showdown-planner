@@ -35,7 +35,9 @@ donaciones voluntarias de la página Support no desbloquean nada.
   descargable de cada equipo.
 - **Shiny cosmético**: la tirada se hace en el servidor al añadir cada Pokémon, con una probabilidad
   que depende del rango, y llega con un ticket firmado para que el navegador no pueda inventársela.
-- **Equipo del día** en la landing: un equipo público que cambia cada medianoche (hora de Madrid).
+- **Equipo del día** en la landing: un equipo público que cambia cada día a la 01:00 (hora de
+  Madrid, `shared/teamDay.js`). Mientras carga se ve un skeleton; sin equipos públicos la sección no
+  aparece.
 - **Cuentas** con verificación por email, inicio de sesión en dos pasos (código de 6 dígitos por
   email) y dispositivos de confianza; **rangos**, **foro** con moderación, propuestas de sets y un
   panel de administración.
@@ -60,7 +62,7 @@ del anterior.
 | Frontend | React 19, React Router 7, Vite 7. CSS propio, sin framework de estilos. |
 | Backend | Node.js 24, Express 5, Zod 4 (validación), argon2 (contraseñas), Nodemailer (correo), resvg (imágenes de equipos). |
 | Base de datos | PostgreSQL con Prisma ORM 7 (`@prisma/adapter-pg`): Neon en producción, PostgreSQL 17 en Docker. Prisma se mantiene en la versión 7: la 8 rompe `migrate dev`. |
-| Caché de límites | Redis para los contadores de rate limit y de emails: Upstash en producción, Redis 8 en Docker. Opcional en local (sin él, los contadores viven en memoria). |
+| Caché | Redis para los contadores de rate limit y de emails y para el equipo del día: Upstash en producción, Redis 8 en Docker. Opcional en local (sin él, todo eso vive en memoria). |
 | Diseño | Tema claro y oscuro con tokens CSS generados desde una única paleta compartida. Fuentes autoalojadas: Schibsted Grotesk (títulos), Geist (texto) y Geist Mono (etiquetas y números). Animaciones con GSAP. |
 | Tests | `node:test` en el backend (contra una base de datos real), Vitest + Testing Library + jsdom en el frontend. |
 | Producción | Vercel (web estática y la API como Vercel Function, región `fra1`, cron diario de limpieza), Neon (PostgreSQL), Upstash (Redis), Brevo (SMTP) y Cloudflare (DNS y Turnstile). Hay además una alternativa autoalojada con Docker Compose: Caddy (HTTPS con Let's Encrypt), nginx, API, PostgreSQL, Redis y copias de seguridad diarias. |
@@ -152,7 +154,7 @@ Producción (Vercel):
 ```
 Navegador ──HTTPS──> Vercel ──/*────> sitio estático (frontend/dist)
                             └─/api/*─> Vercel Function (Express) ──> Neon (PostgreSQL)
-                                          │                     ├──> Upstash (Redis: rate limits)
+                                          │                     ├──> Upstash (Redis: rate limits, equipo del día)
                                           │                     └──> Brevo (SMTP)
                                           └─ worker threads (Generate Team)
 Vercel Cron (diario) ──> GET /api/cron/cleanup
@@ -162,13 +164,15 @@ Alternativa autoalojada (Docker Compose):
 
 ```
 Navegador ──HTTPS──> Caddy ──> nginx ──/api──> API (Express) ──> PostgreSQL
-                                 │                 │  └──────────> Redis (rate limits)
+                                 │                 │  └──────────> Redis (rate limits, equipo del día)
                                  └─ sitio estático  └─ worker threads (Generate Team)
 ```
 
 **Frontend.** Una SPA en React servida como estáticos. Habla con la API por `/api` en el mismo
 origen, así la cookie de sesión es de primera parte. Las páginas se cargan bajo demanda. Las
-imágenes de los Pokémon se piden a PokéAPI desde el navegador.
+imágenes de los Pokémon se piden a PokéAPI desde el navegador. La landing guarda el equipo del día
+en `localStorage` (`sp-featured-team`) junto con su día, para mostrarlo al instante si se vuelve el
+mismo día mientras lo pide otra vez a la API.
 
 **Backend.** Una API REST en Express, organizada por dominios (`auth`, `teams`, `generator`…), cada
 uno con su router. Toda entrada se valida con Zod, y los errores salen como JSON desde un único
@@ -215,7 +219,9 @@ esquema son:
 Un solo proyecto de Vercel: la web compilada se sirve como estática y todo `/api/*` va a una
 función que exporta la app de Express. Así web y API comparten dominio y las cookies de sesión son
 de primera parte. La base de datos es PostgreSQL en Neon y los contadores de rate limit y de emails
-van a Redis (Upstash), porque en serverless cada instancia tiene su propia memoria.
+van a Redis (Upstash), porque en serverless cada instancia tiene su propia memoria. El equipo del
+día también: `GET /api/teams/featured` responde `{ day, team }`, guarda el equipo en Redis hasta la
+próxima 01:00 de Madrid y la CDN de Vercel cachea la respuesta 5 minutos (`s-maxage=300`).
 
 - **Neon** da dos conexiones: la *pooled*, que usa la aplicación, y la *directa*, que usa la CLI de
   Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
