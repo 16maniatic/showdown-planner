@@ -78,6 +78,11 @@ Los tests del backend usan una base de datos dedicada (`*_test`), que se vacía 
 un buzón de correo en memoria; nunca llaman a Turnstile. Los del frontend cubren componentes,
 páginas y las reglas compartidas.
 
+Los correos se revisan sin enviar nada a nadie: `email:preview` escribe el HTML y el texto plano de
+cada plantilla en una carpeta local para abrirlos en el navegador, y `email:send-test` manda las 12
+plantillas a Mailpit para verlas en un cliente de correo real. Este último usa su propio transporte
+SMTP y se niega a enviar a cualquier servidor que no sea `localhost`.
+
 ## Datos
 
 Los datos de Pokémon no se escriben a mano: se importan con scripts que se pueden repetir sin
@@ -95,7 +100,10 @@ duplicar nada.
 | `user:role` | Cambia el rango de un usuario (la única forma de crear el primer admin). |
 | `forum:seed` | Publica los temas fijados de "Getting Started" del foro. |
 | `teams:rescore` | Recalcula el Team Score de todas las versiones guardadas tras un cambio en el análisis. |
+| `teams:import` | Copia los equipos guardados de un usuario de una base de datos a otra (p. ej. de desarrollo a producción). El dueño se busca por username, solo inserta y no repite los equipos que ya existen. |
 | `og-image` | Regenera la imagen de vista previa de los enlaces con la paleta del tema claro. |
+| `email:preview` | Genera el HTML y el texto plano de los 12 correos con datos de ejemplo, para verlos en el navegador. |
+| `email:send-test` | Envía los 12 correos a un Mailpit local (solo `localhost`), con el nombre de la plantilla delante del asunto. |
 
 **Colores.** La paleta de los dos temas se escribe en un único sitio; de ahí salen los tokens CSS,
 las imágenes de los equipos compartidos y la vista previa de los enlaces. Un test falla si los
@@ -152,11 +160,12 @@ Resumen de la organización del código (privado):
 Producción (Vercel):
 
 ```
-Navegador ──HTTPS──> Vercel ──/*────> sitio estático (frontend/dist)
-                            └─/api/*─> Vercel Function (Express) ──> Neon (PostgreSQL)
-                                          │                     ├──> Upstash (Redis: rate limits, equipo del día)
-                                          │                     └──> Brevo (SMTP)
-                                          └─ worker threads (Generate Team)
+Navegador ──HTTPS──> Vercel ──/*──────────> sitio estático (frontend/dist)
+                            ├─/teams/:id─> Vercel Function: index.html con la vista previa del equipo
+                            └─/api/*─────> Vercel Function (Express) ──> Neon (PostgreSQL)
+                                              │                     ├──> Upstash (Redis: rate limits, equipo del día)
+                                              │                     └──> Brevo (SMTP)
+                                              └─ worker threads (Generate Team)
 Vercel Cron (diario) ──> GET /api/cron/cleanup
 ```
 
@@ -236,9 +245,9 @@ próxima 01:00 de Madrid y la CDN de Vercel cachea la respuesta 5 minutos (`s-ma
   `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
 - **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
   (SPF y DKIM) para enviar desde una dirección propia.
-- Lo que aún no funciona en Vercel: la vista previa propia de cada equipo al compartir
-  `/teams/:id` (en la versión autoalojada la monta nginx). Esas páginas muestran la vista previa
-  genérica.
+- **Vista previa al compartir:** `/teams/:id` se reescribe hacia la misma función, que sirve el
+  `index.html` compilado con las etiquetas Open Graph del equipo público (nombre, formato, Pokémon e
+  imagen PNG). Los equipos privados o inexistentes reciben la vista previa genérica.
 
 ### Docker Compose (autoalojado)
 

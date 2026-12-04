@@ -75,7 +75,7 @@ Módulos ES que usan tanto el frontend como el backend: tabla de tipos, reglas d
 | **PokéAPI** | Datos generales de Pokémon (al importar) e imágenes, que se cargan en vivo desde `raw.githubusercontent.com` y nunca se guardan en el repositorio. |
 | **Pokémon Showdown / Smogon (vía el proyecto pkmn)** | Formatos, banlists, tiers, learnsets, movimientos, objetos y habilidades (Showdown); sets recomendados y estadísticas de uso (Smogon). |
 
-El repositorio también conserva una configuración alternativa con Docker Compose (PostgreSQL, API, nginx y Caddy con HTTPS automático) para un servidor propio, pero producción corre en Vercel + Neon.
+El repositorio también conserva una configuración alternativa con Docker Compose (PostgreSQL, Redis, API, nginx, Caddy con HTTPS automático y copias de seguridad diarias) para un servidor propio, pero producción corre en Vercel + Neon.
 
 ---
 
@@ -404,6 +404,10 @@ Escala: cuerpo de 17 px, etiquetas en mayúsculas de 11 px y titular del hero fl
 
 Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones desactivadas con `prefers-reduced-motion` y textos alternativos para los iconos.
 
+### 7.4 Correos
+
+Los 12 emails transaccionales comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
+
 ---
 
 ## 8. API
@@ -569,9 +573,13 @@ Los datos se importan con scripts y no se editan a mano (salvo los sets, desde e
 |---|---|---|
 | `data:formats` | `formats-catalog.js` + Showdown | Generaciones, reglamentos, metajuegos, regulaciones, reglas, banlists y cláusulas |
 | `data:import` | PokéAPI, Showdown, Smogon (pkmn) | Pokémon, formas, tiers, evoluciones, movimientos y sets recomendados |
+| `data:moves` | Showdown | Todos los movimientos, también los que ningún set de Smogon usa |
 | `data:learnsets` | Showdown | Learnsets, objetos, habilidades y eventos |
 | `data:abilities` | Estadísticas de uso de Smogon | Habilidad deducida para los sets que no la indican |
+| `data:event-ivs` | Showdown (eventos) | IVs de los sets que deben venir de un evento y si el set obliga a ser shiny o a no serlo |
 | `data:disposable` | Lista pública | Dominios de email desechables |
+
+Otros scripts de mantenimiento: `teams:rescore` (recalcula la Team Score de las versiones guardadas), `teams:import` (copia los equipos de un usuario de una base de datos a otra, p. ej. de desarrollo a producción, sin repetir los que ya existen), `og-image` (regenera la imagen de vista previa de los enlaces), y `email:preview` / `email:send-test` (generan los 12 correos en archivos locales o los envían a un Mailpit local para revisarlos, sin pasar por el proveedor real).
 
 ---
 

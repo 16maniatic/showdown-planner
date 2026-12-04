@@ -16,7 +16,7 @@
 | Borrado de cuenta | Código de 6 dígitos | 10 min | 5 por código |
 | Avisos de seguridad | Contraseña cambiada, email cambiado, cuenta borrada | — | — |
 
-Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**.
+Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. Los 12 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
 
 ---
 
@@ -203,17 +203,37 @@ Si se alcanza el tope diario, los formularios públicos responden igual que siem
 
 ### Plantillas
 
-| Email | Prioridad |
-|---|---|
-| Confirm your Showdown Planner account (enlace de registro) | Normal |
-| You already have a Showdown Planner account (registro con un email existente, con enlace a "olvidé mi contraseña") | Normal |
-| Your Showdown Planner login code | Alta |
-| Reset your Showdown Planner password | Alta |
-| Your code to change your Showdown Planner password | Alta |
-| Your Showdown Planner password has changed | Alta |
-| Confirm your new Showdown Planner email / aviso de cambio solicitado | Alta |
-| Your Showdown Planner email has changed (con enlace para deshacer) | Alta |
-| Your code to delete your Showdown Planner account / Your account has been deleted | Alta |
+| Email (asunto) | Contenido | Prioridad |
+|---|---|---|
+| Confirm your Showdown Planner account | Enlace de registro (15 min) | Normal |
+| You already have a Showdown Planner account | Registro con un email que ya tiene cuenta; botón a "olvidé mi contraseña" | Normal |
+| Your Showdown Planner login code | Código de inicio de sesión (10 min) y el navegador que lo pidió | Alta |
+| Reset your Showdown Planner password | Enlace de restablecimiento (15 min, un solo uso) | Alta |
+| Your code to change your Showdown Planner password | Código de cambio de contraseña (10 min) | Alta |
+| Your Showdown Planner password has changed | Aviso, con botón para restablecerla si no fue el usuario | Alta |
+| Confirm your new Showdown Planner email | A la nueva dirección: enlace de confirmación (15 min, un solo uso) | Alta |
+| A change of email was requested on your Showdown Planner account | A la dirección actual: aviso del cambio pedido, con botón para restablecer la contraseña | Alta |
+| Your Showdown Planner email has changed | A la dirección antigua: aviso con el enlace para deshacer (7 días) | Alta |
+| Your former Showdown Planner account changed its email again | A una dirección que aún guarda un enlace para deshacer, si el email vuelve a cambiar: le recuerda que ese enlace sigue valiendo | Alta |
+| Your code to delete your Showdown Planner account | Código de borrado de cuenta (10 min) | Alta |
+| Your Showdown Planner account has been deleted | Aviso final de cuenta borrada | Alta |
+
+### Diseño de los correos
+
+Los 12 correos se construyen con **una única plantilla común**, que genera a la vez el HTML y el texto plano a partir de las mismas piezas (título, párrafos, código, botón y aviso). Así todos comparten diseño y ningún correo sale sin su versión en texto plano.
+
+- **HTML apto para clientes de correo**: maquetación con tablas, todos los estilos en línea, ancho máximo de **560 px** centrado, sin CSS externo, imágenes, SVG ni JavaScript. Para Outlook de escritorio hay un ancho fijo y un ajuste de fuente dentro de comentarios condicionales que solo lee Outlook.
+- **Colores de la web** (tema claro de la paleta compartida): fondo Merino `#F5EEDD`, tarjeta blanca, cabecera y acentos en Venice Blue `#16587B` y detalles (bordes y franja bajo la cabecera) en Rock Blue `#84B3CE`.
+- **Tipografía**: Geist con respaldo Helvetica/Arial y, para el código, Geist Mono con respaldo monoespaciado. Las fuentes web casi no funcionan en correo, así que la mayoría de clientes muestran el respaldo.
+- **Cabecera** con "Showdown Planner" en texto, sin imágenes.
+- **Código** de 6 dígitos grande, en monoespaciada, con separación entre letras y dentro de una caja de fondo suave, para leerlo y copiarlo con facilidad. Debajo, cuándo caduca (**10 minutos**, el mismo valor que usa el backend; un test comprueba que coinciden).
+- **Botón** para los enlaces, con la dirección completa escrita debajo para los clientes que no muestran botones.
+- **Aviso** "If this wasn't you…" en un recuadro aparte y **pie** con el enlace a https://showdownplanner.com y la dirección de contacto contact@showdownplanner.com (también en el texto plano).
+- **Preheader** oculto con el motivo del correo, que la bandeja muestra junto al asunto. Ni el asunto ni el preheader llevan el código, para que no aparezca en la pantalla de bloqueo.
+- **Modo oscuro**: cada celda declara su propio color de fondo, así que un cliente en modo oscuro nunca deja texto oscuro sobre un fondo transparente.
+- Todo lo que escribe el usuario (username, emails) se escapa antes de entrar en el HTML.
+
+Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTML en archivos locales para abrirlos en el navegador, y otro manda las 12 plantillas a un buzón de pruebas local (Mailpit) con un transporte propio que solo acepta `localhost`.
 
 ---
 
