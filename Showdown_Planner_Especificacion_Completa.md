@@ -185,10 +185,11 @@ Enum `MegaOrigin`: `CLASSIC`, `PRIMAL`, `LEGENDS_ZA`, `MEGA_DIMENSION`.
 
 | Modelo | Descripción |
 |---|---|
-| `Team` | Equipo guardado: dueño, nombre, descripción, generación, metajuego, regulación, tipo elegido (Monotype), `visibility` (`PRIVATE`/`PUBLIC`), `score` de la última versión. |
+| `Team` | Equipo guardado: dueño, nombre, descripción, generación, metajuego, regulación, tipo elegido (Monotype), `visibility` (`PRIVATE`/`PUBLIC`), `score` de la última versión, `timesFeatured` (veces que ha sido equipo del día) y `lastFeaturedAt`. |
 | `TeamVersion` | Instantánea inmutable del equipo; editar crea una versión nueva. Guarda su `score`. |
 | `TeamPokemon` | Miembro de una versión: hueco, Pokémon, enlace al set y **copia** del set (`setData`), tipos en esa generación, `isShiny`. |
 | `UsedShinyTicket` | Tickets de tirada shiny ya canjeados (evita reutilizarlos). |
+| `DailyTeam` | Equipo del día elegido para cada fecha: `date` (solo fecha, única), `teamId`, `createdAt`. Borrar el equipo borra sus días (`onDelete: Cascade`). |
 
 ### 4.5 Foro y moderación
 
@@ -217,9 +218,15 @@ Vercel Cron llama una vez al día a `/api/cron/cleanup`, que borra o anonimiza:
 
 ### 5.1 Landing
 
-- Hero con un **equipo del día** (*Team of the day*): un equipo público elegido de forma determinista a partir del id del día (hashing de rendezvous). El id es la fecha del último cambio de la 01:00 en Europe/Madrid (`shared/teamDay.js`): todo el mundo ve el mismo equipo y cambia cada día a la 01:00 hora de España. Se priorizan los equipos que ya eran públicos antes de que empezara ese día; si el equipo elegido se hace privado o se borra, se elige otro de la misma forma.
+- Hero con un **equipo del día** (*Team of the day*): un equipo público, el mismo para todo el mundo, que cambia cada día a la 01:00 hora de España. El "día" es la fecha del último cambio de la 01:00 en Europe/Madrid (`shared/teamDay.js`); la base de datos, Redis, la CDN y el navegador usan ese mismo día, así que cambian a la vez.
+- **Elección** (en el backend): la primera petición del día busca en `DailyTeam` el registro de esa fecha. Si no existe, sortea entre los equipos públicos con peso **1 / (1 + `timesFeatured`)**: un equipo que ya ha salido muchas veces tiene menos probabilidad, pero nunca cero. Si hay **más de 7** equipos públicos, se excluyen los que han salido en los **últimos 3 días**. La elección se guarda en `DailyTeam` y, en la misma transacción, se suma 1 a `timesFeatured` del equipo y se actualiza `lastFeaturedAt` (sin tocar su `updatedAt`). El resto de peticiones del día leen ese registro.
+- **Peticiones simultáneas**: la fecha es única en `DailyTeam`, así que si dos peticiones sortean a la vez solo una inserción gana; la otra falla por duplicado, no suma nada y devuelve el equipo ya guardado.
+- **Equipo que desaparece**: si el equipo del día se hace privado o se borra, la siguiente petición sortea otro de la misma forma y el registro del día pasa a apuntar a él (solo se cuenta el nuevo). Sin equipos públicos no se guarda nada y la respuesta es `{ day, team: null }`.
 - Mientras carga, el hero y la vista previa muestran un skeleton con la forma del equipo. Si no hay equipos públicos, o la API falla y no hay nada guardado de hoy, la sección no aparece (no hay equipo de ejemplo).
-- Caché: el backend guarda el equipo en Redis hasta la próxima 01:00, la CDN de Vercel cachea `GET /api/teams/featured` 5 minutos (`s-maxage=300`) y el navegador guarda una copia en `localStorage` (`sp-featured-team`) con su día, que se muestra al instante y se refresca en segundo plano.
+- **Caché**, siempre por el mismo día:
+  - **Redis**: copia del equipo tal como lo dibuja la página, construida siempre a partir del registro de `DailyTeam`, hasta la próxima 01:00. Editar, ocultar o borrar ese equipo la elimina.
+  - **CDN de Vercel**: `GET /api/teams/featured` se cachea 5 minutos (`s-maxage=300`, con 60 s de `stale-while-revalidate`); en los últimos minutos antes de la 01:00 solo hasta la 01:00 y sin copia caducada, para que no se sirva el equipo de ayer después del cambio.
+  - **Navegador**: copia en `localStorage` (`sp-featured-team`) junto con su día; se muestra al instante si es la de hoy (si no, se descarta) y se refresca en segundo plano. Si la API responde que ya no hay equipo, la copia se borra y la sección desaparece.
 - Secciones de funcionalidades, vista previa y *About Us*, más una llamada a la acción final.
 
 ### 5.2 Create Team (planificador)

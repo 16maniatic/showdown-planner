@@ -36,8 +36,9 @@ donaciones voluntarias de la página Support no desbloquean nada.
 - **Shiny cosmético**: la tirada se hace en el servidor al añadir cada Pokémon, con una probabilidad
   que depende del rango, y llega con un ticket firmado para que el navegador no pueda inventársela.
 - **Equipo del día** en la landing: un equipo público que cambia cada día a la 01:00 (hora de
-  Madrid, `shared/teamDay.js`). Mientras carga se ve un skeleton; sin equipos públicos la sección no
-  aparece.
+  Madrid, `shared/teamDay.js`). Se sortea entre los equipos públicos con menos probabilidad para los
+  que ya han salido más veces (nunca cero), y la elección del día queda guardada en la base de datos.
+  Mientras carga se ve un skeleton; sin equipos públicos la sección no aparece.
 - **Cuentas** con verificación por email, inicio de sesión en dos pasos (código de 6 dígitos por
   email) y dispositivos de confianza; **rangos**, **foro** con moderación, propuestas de sets y un
   panel de administración.
@@ -204,8 +205,8 @@ esquema son:
   `SetProposal`.
 - Formatos: `Generation`, `GameRuleset`, `BattleFormat`, `Metagame`, `Regulation`, `FormatRules`,
   `FormatRestriction`, `Clause`, `MetagameClause`.
-- Equipos: `Team`, `TeamVersion`, `TeamPokemon` (cada versión guarda su propia copia de los sets) y
-  `UsedShinyTicket`.
+- Equipos: `Team`, `TeamVersion`, `TeamPokemon` (cada versión guarda su propia copia de los sets),
+  `UsedShinyTicket` y `DailyTeam` (el equipo del día elegido para cada fecha).
 - Foro: `ForumCategory`, `ForumTopic`, `ForumPost`, `ForumLike`, `ForumReport`, `ForumRestriction`,
   `ForumAppeal`.
 
@@ -229,8 +230,9 @@ Un solo proyecto de Vercel: la web compilada se sirve como estática y todo `/ap
 función que exporta la app de Express. Así web y API comparten dominio y las cookies de sesión son
 de primera parte. La base de datos es PostgreSQL en Neon y los contadores de rate limit y de emails
 van a Redis (Upstash), porque en serverless cada instancia tiene su propia memoria. El equipo del
-día también: `GET /api/teams/featured` responde `{ day, team }`, guarda el equipo en Redis hasta la
-próxima 01:00 de Madrid y la CDN de Vercel cachea la respuesta 5 minutos (`s-maxage=300`).
+día también: `GET /api/teams/featured` responde `{ day, team }` con el equipo guardado para ese día
+en la tabla `DailyTeam`, guarda una copia en Redis hasta la próxima 01:00 de Madrid y la CDN de
+Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01:00.
 
 - **Neon** da dos conexiones: la *pooled*, que usa la aplicación, y la *directa*, que usa la CLI de
   Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
