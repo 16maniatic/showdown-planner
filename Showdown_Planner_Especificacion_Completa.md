@@ -307,6 +307,8 @@ Hay un análisis *preliminar* (tipos y habilidades garantizadas) mientras se mon
 
 En Gen I nunca hay shiny, sea cual sea el rango. Límites de tiradas (compartidos entre Create y Generate Team): **20 por minuto y 300 por día** por cuenta (o por IP sin cuenta). Si se superan dentro de Generate Team, el Pokémon sale normal en vez de fallar el equipo.
 
+**Trainer card.** La tarjeta decorativa junto a las pantallas de cuenta (login, registro, elegir username tras Google/Discord, verificación, contraseña olvidada…) muestra siempre a **Mew, Jirachi y Victini**, en ese orden (`shared/trainerCard.js`). Cada uno se sortea por separado en el servidor (`GET /api/teams/trainer-card`) con la probabilidad de la tabla para el rango de la sesión y la generación más reciente; sin sesión (lo normal en estas pantallas) se usa la de BASIC. Es solo decoración: no hay ticket, no se guarda nada, no se aplica el bloqueo de shiny y no gasta las tiradas de Create/Generate Team (tiene su propio límite, 60 por minuto). Los sprites salen de PokéAPI con la estrella y los destellos de siempre; mientras llega el sorteo, o si falla, se ven los tres normales.
+
 ### 5.7 Equipos guardados, versiones y galería
 
 - **Mis equipos** en el panel, con visibilidad y puntuación.
@@ -484,6 +486,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | GET | `/teams/public`, `/teams/public/formats` | Galería pública y formatos con equipos |
 | GET | `/teams/featured` | Equipo del día: `{ day, team }` (`team: null` si no hay equipos públicos) |
 | POST | `/teams/shiny-roll` | Tirada shiny con ticket firmado |
+| GET | `/teams/trainer-card` | Mew, Jirachi y Victini de la trainer card, cada uno con su tirada shiny (sin ticket) |
 | POST | `/teams` | Guarda un equipo nuevo |
 | GET | `/teams/:id`, `/teams/:id/versions` | Equipo y sus versiones |
 | POST | `/teams/:id/versions` | Nueva versión |

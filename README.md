@@ -35,6 +35,8 @@ donaciones voluntarias de la página Support no desbloquean nada.
   descargable de cada equipo.
 - **Shiny cosmético**: la tirada se hace en el servidor al añadir cada Pokémon, con una probabilidad
   que depende del rango, y llega con un ticket firmado para que el navegador no pueda inventársela.
+  La trainer card de las pantallas de cuenta muestra siempre a Mew, Jirachi y Victini, y cada uno
+  puede salir shiny con la misma probabilidad del rango (la de BASIC si aún no hay sesión).
 - **Equipo del día** en la landing: un equipo público que cambia cada día a la 01:00 (hora de
   Madrid, `shared/teamDay.js`). Se sortea entre los equipos públicos con menos probabilidad para los
   que ya han salido más veces (nunca cero), y la elección del día queda guardada en la base de datos.
