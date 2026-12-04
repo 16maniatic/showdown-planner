@@ -45,6 +45,10 @@ donaciones voluntarias de la página Support no desbloquean nada.
   email) y dispositivos de confianza, o con **Google o Discord** (OAuth 2.0, sin código: el
   proveedor ya verifica la identidad); **rangos**, **foro** con moderación, propuestas de sets y un
   panel de administración.
+- **Inglés y español**, con el idioma en la URL (`/en/…`, `/es/…`) y un enlace en el pie para pasar
+  a la misma página en el otro idioma. Los correos van en el idioma de
+  la cuenta y los nombres de Pokémon, movimientos, objetos y habilidades salen en el idioma elegido
+  (nombres oficiales de PokéAPI), aunque la exportación a Showdown siempre va en inglés.
 
 ### Rangos
 
@@ -83,8 +87,8 @@ un buzón de correo en memoria; nunca llaman a Turnstile. Los del frontend cubre
 páginas y las reglas compartidas.
 
 Los correos se revisan sin enviar nada a nadie: `email:preview` escribe el HTML y el texto plano de
-cada plantilla en una carpeta local para abrirlos en el navegador, y `email:send-test` manda las 12
-plantillas a Mailpit para verlas en un cliente de correo real. Este último usa su propio transporte
+cada plantilla en una carpeta local para abrirlos en el navegador, y `email:send-test` manda las 16
+plantillas, en cada idioma, a Mailpit para verlas en un cliente de correo real. Este último usa su propio transporte
 SMTP y se niega a enviar a cualquier servidor que no sea `localhost`.
 
 ## Datos
@@ -100,14 +104,24 @@ duplicar nada.
 | `data:learnsets` | Learnsets, habilidades y objetos por generación, eventos de los Pokémon que solo se obtienen por evento y el objeto que necesita cada forma que lo requiere. |
 | `data:abilities` | Asigna habilidad a los sets de Smogon que no la indican (la única posible, la más usada o la primera) y anota cómo se dedujo. |
 | `data:event-ivs` | Ajusta los IVs de los sets que deben venir de un evento y calcula si el set obliga a que el Pokémon sea shiny o a que no lo sea. |
+| `data:names` | Nombres de Pokémon, formas, movimientos, objetos y habilidades en los otros idiomas de la web, desde PokéAPI. Guarda las respuestas en una caché local para no repetir peticiones, espera entre consultas y reintenta las que fallan. |
 | `data:disposable` | Actualiza la lista de dominios de correo desechables que el registro rechaza. |
 | `user:role` | Cambia el rango de un usuario (la única forma de crear el primer admin). |
 | `forum:seed` | Publica los temas fijados de "Getting Started" del foro. |
 | `teams:rescore` | Recalcula el Team Score de todas las versiones guardadas tras un cambio en el análisis. |
 | `teams:import` | Copia los equipos guardados de un usuario de una base de datos a otra (p. ej. de desarrollo a producción). El dueño se busca por username, solo inserta y no repite los equipos que ya existen. |
 | `og-image` | Regenera la imagen de vista previa de los enlaces con la paleta del tema claro. |
-| `email:preview` | Genera el HTML y el texto plano de los 16 correos con datos de ejemplo, para verlos en el navegador. |
-| `email:send-test` | Envía los 16 correos a un Mailpit local (solo `localhost`), con el nombre de la plantilla delante del asunto. |
+| `email:preview` | Genera el HTML y el texto plano de los 16 correos en cada idioma, con datos de ejemplo, para verlos en el navegador. |
+| `email:send-test` | Envía los 16 correos en cada idioma a un Mailpit local (solo `localhost`), con el idioma y el nombre de la plantilla delante del asunto. |
+
+**Idiomas.** Los textos de la web y de los correos están en un archivo por idioma
+(`shared/locales/en.json` y `es.json`), organizados por página o sección. Cada idioma se descarga
+solo si se usa, y el backend responde a los errores con códigos que el frontend traduce. El idioma
+de cada página es el de su URL; una dirección sin idioma (la raíz o un enlace antiguo) recibe del
+servidor un 302 al idioma del visitante: el de su última visita (cookie); si no, el primero de los
+idiomas de su navegador que tenga la web; si no, el de su país, y si no, inglés. Para
+añadir un idioma basta con crear su archivo con las mismas claves (un test lo comprueba) y ejecutar
+`data:names` para los nombres de Pokémon.
 
 **Colores.** La paleta de los dos temas se escribe en un único sitio; de ahí salen los tokens CSS,
 las imágenes de los equipos compartidos y la vista previa de los enlaces. Un test falla si los
@@ -165,7 +179,8 @@ Producción (Vercel):
 
 ```
 Navegador ──HTTPS──> Vercel ──/*──────────> sitio estático (frontend/dist)
-                            ├─/teams/:id─> Vercel Function: index.html con la vista previa del equipo
+                            ├─/:lang/teams/:id─> Vercel Function: la página con la vista previa del equipo
+                            ├─sin idioma─> Vercel Function: 302 a /en/… o /es/…
                             └─/api/*─────> Vercel Function (Express) ──> Neon (PostgreSQL)
                                               │                     ├──> Upstash (Redis: rate limits, equipo del día)
                                               │                     └──> Brevo (SMTP)
@@ -241,7 +256,8 @@ Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01
 
 - **Neon** da dos conexiones: la *pooled*, que usa la aplicación, y la *directa*, que usa la CLI de
   Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
-  desplegar código que traiga migraciones nuevas.
+  desplegar código que traiga migraciones nuevas (las que solo añaden columnas con valor por
+  defecto, antes del push).
 - **Limpieza:** Vercel Cron llama una vez al día a `GET /api/cron/cleanup` con un secreto propio.
 - **IP real:** Vercel reescribe `X-Forwarded-For` con la IP del visitante, que es la que usan los
   límites de peticiones.
@@ -254,9 +270,12 @@ Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01
   `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
 - **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
   (SPF y DKIM) para enviar desde una dirección propia.
-- **Vista previa al compartir:** `/teams/:id` se reescribe hacia la misma función, que sirve el
-  `index.html` compilado con las etiquetas Open Graph del equipo público (nombre, formato, Pokémon e
-  imagen PNG). Los equipos privados o inexistentes reciben la vista previa genérica.
+- **Idioma en la URL:** las páginas con prefijo (`/en/…`, `/es/…`) salen del sitio estático; el
+  resto de direcciones que no son archivos ni `/api` van a la función, que las redirige al idioma
+  del visitante, así que los enlaces antiguos sin prefijo siguen funcionando.
+- **Vista previa al compartir:** `/en/teams/:id` y `/es/teams/:id` se reescriben hacia la misma
+  función, que sirve la página compilada con las etiquetas Open Graph del equipo público (nombre,
+  formato, Pokémon e imagen PNG) en el idioma de la dirección. Los equipos privados o inexistentes reciben la vista previa genérica.
 
 ### Docker Compose (autoalojado)
 

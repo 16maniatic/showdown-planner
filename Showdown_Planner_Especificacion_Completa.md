@@ -38,6 +38,7 @@ Versiones tomadas de los `package.json` y de los paquetes instalados.
 | Vite | 7.x (instalada 7.3.6) | Servidor de desarrollo y build |
 | @vitejs/plugin-react | 5.x | JSX / Fast Refresh |
 | GSAP + @gsap/react | 3.15.1 / 2.1.2 | Animaciones (respetan `prefers-reduced-motion`) |
+| i18next + react-i18next | 27.2.x / 18.0.x | Idiomas de la interfaz (inglés y español), con carga diferida de cada idioma |
 | Vitest + Testing Library + jsdom | 3.2.x / 16.3.0 / 26.1.0 | Tests |
 | CSS propio con tokens (sin framework CSS) | — | Estilos, tema claro y oscuro |
 
@@ -50,6 +51,7 @@ Versiones tomadas de los `package.json` y de los paquetes instalados.
 | Prisma ORM + @prisma/client | ~7.10.0 | Acceso a datos y migraciones |
 | @prisma/adapter-pg + pg | 7.10.0 / 8.23.1 | Driver de PostgreSQL |
 | Zod | 4.x | Validación de entradas |
+| i18next | 27.2.x | Textos de los correos en el idioma de cada cuenta |
 | argon2 | 0.45.1 | Hash de contraseñas (argon2id) |
 | helmet | 8.3.0 | Cabeceras de seguridad de la API |
 | cors / cookie-parser | 2.8.x / 1.4.x | CORS con credenciales, cookies |
@@ -61,7 +63,7 @@ Versiones tomadas de los `package.json` y de los paquetes instalados.
 
 ### Código compartido (`shared/`)
 
-Módulos ES que usan tanto el frontend como el backend: tabla de tipos, reglas de formato y validación de equipos y sets, análisis y Team Score, generador de equipos, exportación/importación en formato Showdown, formas (Megas, Primal, formas con objeto obligatorio) y paleta de colores.
+Módulos ES que usan tanto el frontend como el backend: tabla de tipos, reglas de formato y validación de equipos y sets, análisis y Team Score, generador de equipos, exportación/importación en formato Showdown, formas (Megas, Primal, formas con objeto obligatorio), paleta de colores y los archivos de idioma (`shared/locales/en.json`, `es.json`).
 
 ### Infraestructura y servicios
 
@@ -84,8 +86,9 @@ El repositorio también conserva una configuración alternativa con Docker Compo
 
 ```
 Navegador ──HTTPS──► Vercel (showdownplanner.com)
-                      ├─ /*        → frontend/dist (SPA React, fallback a index.html)
-                      ├─ /teams/:id → Vercel Function: index.html con la vista previa del equipo
+                      ├─ /en/*, /es/*      → frontend/dist (SPA React: app.html)
+                      ├─ /:lang/teams/:id  → Vercel Function: la página con la vista previa del equipo
+                      ├─ sin idioma (/, /teams/:id, /verify…) → Vercel Function: 302 al idioma del visitante
                       └─ /api/*    → Vercel Function api/index.js → Express (backend/src/app.js)
                                          ├─► Neon PostgreSQL (Prisma + adapter pg)
                                          ├─► Upstash Redis (rate limits, contadores y equipo del día)
@@ -132,6 +135,7 @@ Vercel Cron (03:00 UTC) ──► GET /api/cron/cleanup (con secreto)
 │       ├── components/ hooks/ lib/ animations/
 │       └── styles/           # tokens.css, fonts.css, global.css, motion.css
 └── shared/                   # Reglas, análisis, generador y formato Showdown (front + back)
+    └── locales/              # Un archivo de textos por idioma (en.json, es.json): web y correos
 ```
 
 ---
@@ -144,10 +148,10 @@ PostgreSQL gestionado con Prisma 7. Identificadores `cuid()` salvo donde se indi
 
 | Modelo | Descripción | Relaciones |
 |---|---|---|
-| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id; nulo en las cuentas que solo usan Google o Discord hasta que ponen una), `role`, `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). | 1:N con casi todo lo demás |
+| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id; nulo en las cuentas que solo usan Google o Discord hasta que ponen una), `role`, `preferredLanguage` (idioma de la web y de los correos; `"en"` por defecto), `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). | 1:N con casi todo lo demás |
 | `OAuthAccount` | Cuenta de Google o Discord que inicia sesión en un usuario: `provider` (enum `GOOGLE`, `DISCORD`), `providerAccountId` (el id del proveedor, que no cambia aunque cambie el email), `email` (opcional: el de esa cuenta del proveedor, solo para mostrarlo en Settings), `createdAt`. Único por (`provider`, `providerAccountId`) y por (`userId`, `provider`): como máximo una de cada proveedor por usuario. | N:1 `User` (cascade) |
 | `Session` | Sesión de servidor: `tokenHash` (SHA-256), `expiresAt`, `lastUsedAt`, `userAgent`. | N:1 `User` (cascade) |
-| `PendingRegistration` | Registro esperando el enlace del email; el `User` aún no existe. `tokenHash`, `expiresAt`, `verifyAttempts`. | — |
+| `PendingRegistration` | Registro esperando el enlace del email; el `User` aún no existe. `tokenHash`, `expiresAt`, `verifyAttempts`, `language` (idioma del formulario: el del correo de verificación y el que tendrá la cuenta). | — |
 | `EmailCode` | Código de 6 dígitos: `purpose` (`LOGIN`, `PASSWORD_CHANGE`, `ACCOUNT_DELETE`, `EMAIL_CHANGE` en cuentas sin contraseña, `OAUTH_UNLINK`), `codeHash` (HMAC), `challengeHash`, `attempts`, `expiresAt`. | N:1 `User` |
 | `TrustedDevice` | Navegador que puede saltarse el código de login durante 30 días. | N:1 `User` |
 | `PasswordReset` | Enlace de "olvidé mi contraseña", de un solo uso. | N:1 `User` |
@@ -161,9 +165,11 @@ Enum `Role`: `BASIC`, `PREMIUM`, `CONTRIBUTOR`, `MODERATOR`, `ADMIN`.
 
 | Modelo | Descripción |
 |---|---|
-| `Pokemon` | Pokémon o forma (id de PokéAPI). `slug` (id de Showdown), `speciesId`, `generation`, `types`, `pastTypes`, `abilities`, `baseStats`, datos de evolución (`evolvesInGen`, `prevoGen`), `baseSlug`, `tags` (Mythical, Restricted Legendary…), `megaStone`, `megaOrigin`, `requiredItems`, `battleOnly`. |
+| `Pokemon` | Pokémon o forma (id de PokéAPI). `slug` (id de Showdown), `speciesId`, `generation`, `types`, `pastTypes`, `abilities`, `baseStats`, datos de evolución (`evolvesInGen`, `prevoGen`), `baseSlug`, `tags` (Mythical, Restricted Legendary…), `megaStone`, `megaOrigin`, `requiredItems`, `battleOnly`, `names` (nombre en otros idiomas, de PokéAPI). |
 | `PokemonTier` | Tier del Pokémon en cada generación según Showdown: singles, dobles, National Dex y `nonstandard` ("Past", "Future"…). Clave `(pokemonId, generation)`. |
-| `Move`, `Item`, `Ability` | Movimientos, objetos y habilidades de Showdown, con su disponibilidad por generación (`nonstandard`). |
+| `Move`, `Item`, `Ability` | Movimientos, objetos y habilidades de Showdown, con su disponibilidad por generación (`nonstandard`) y `names` (nombre en otros idiomas, de PokéAPI). |
+
+`names` es un JSON `{ "es": "…" }` con solo los nombres que cambian respecto al inglés (`name`), que sigue siendo el que se guarda en los equipos y se exporta a Showdown. Lo llena `npm run data:names`.
 | `Learnset` | Lo que puede aprender/llevar cada Pokémon (movimientos con su origen, habilidades por generación, requisitos de eventos). 1:1 con `Pokemon`. |
 | `PokemonSet` | Set recomendado: generación, `tier` (archivo de sets de Smogon), nombre, posición, rol, habilidad (y cómo se dedujo, `abilityInferred`), objeto, naturaleza, Tera Type, EVs, IVs, movimientos, `eventShiny`, `source` (`IMPORTED`/`CUSTOM`), `hidden`, edición por admin. |
 | `SetProposal` | Propuesta de un colaborador (`NEW`/`EDIT`) con estado `PENDING`/`ACCEPTED`/`REJECTED` y respuesta del admin. |
@@ -315,7 +321,7 @@ En Gen I nunca hay shiny, sea cual sea el rango. Límites de tiradas (compartido
 - **Versiones**: editar Pokémon o sets crea una versión inmutable nueva; los sets guardados no cambian aunque un admin edite después el set recomendado (salvo que el usuario pida actualizarlo).
 - **View Teams**: galería de equipos públicos con búsqueda por texto, filtro por generación y formato, y orden (más nuevos, actualizados, puntuación, nombre); 12 por página.
 - **Página de equipo**: miembros, sets, análisis, exportación y descarga de una **imagen PNG** del equipo (tema claro u oscuro).
-- **Vista previa al compartir**: el enlace de un equipo público (`/teams/:id`) muestra en Discord, WhatsApp, X y demás redes su nombre, formato, Pokémon, autor y la imagen PNG (Open Graph y Twitter Card). La función de Vercel sirve el `index.html` compilado con esas etiquetas ya puestas, a todos los visitantes. Los equipos privados o inexistentes, el modo mantenimiento y las consultas que fallan o tardan más de 1,5 s reciben el `index.html` genérico sin tocar, así que no se revela si el equipo existe.
+- **Vista previa al compartir**: el enlace de un equipo público (`/en/teams/:id`, `/es/teams/:id`) muestra en Discord, WhatsApp, X y demás redes su nombre, formato, Pokémon, autor y la imagen PNG (Open Graph y Twitter Card). La función de Vercel sirve la página compilada con esas etiquetas ya puestas, a todos los visitantes, con los textos, los nombres de los Pokémon y el `og:url` en el idioma de la dirección. Los equipos privados o inexistentes, el modo mantenimiento y las consultas que fallan o tardan más de 1,5 s reciben el `index.html` genérico sin tocar, así que no se revela si el equipo existe.
 - **Comparador**: dos equipos, o dos versiones del mismo, lado a lado.
 
 ### 5.8 Perfiles y panel de usuario
@@ -346,7 +352,23 @@ Los usuarios CONTRIBUTOR proponen sets nuevos o cambios a los existentes con una
 
 ### 5.12 Otras páginas
 
-Política de privacidad, aviso legal, 404, página de mantenimiento y las páginas de los flujos de email (`/verify`, `/reset-password`, `/confirm-email`, `/undo-email`).
+Política de privacidad, aviso legal, 404, página de mantenimiento y las páginas de los flujos de email (`/verify`, `/reset-password`, `/confirm-email`, `/undo-email`). Las páginas legales están en los dos idiomas, con una nota en ambas de que, si hay diferencias, prevalece la versión en español.
+
+### 5.13 Idiomas
+
+- **Idiomas**: inglés (por defecto) y español.
+- **El idioma va en la URL**: todas las páginas llevan prefijo (`/en/…`, `/es/…`) y el idioma de la página es siempre el de su dirección; `/api/…` no cambia. El router del frontend usa el prefijo como `basename`, así que todos los enlaces y navegaciones internas lo conservan, y `<html lang>` lo sigue.
+- **Direcciones sin idioma** (la raíz, enlaces antiguos de correos o compartidos: `/teams/:id`, `/verify?token=…`, `/privacy`…): el servidor responde con un **302** a la misma dirección, con su query, en el idioma del visitante (`shared/languageRoute.js`): 1) la cookie `sp-lang` que dejó la última página con prefijo; 2) si no, el primer idioma de la lista de `Accept-Language`, por orden de preferencia (`q`), que tenga la web (`fr, es;q=0.8` → español); 3) si no hay `Accept-Language` o no incluye ningún idioma de la web, el país de `x-vercel-ip-country` (países de habla hispana → español); 4) si no, inglés. En Vercel lo hace la función de Express, a la que `vercel.json` manda esas direcciones; con Docker, nginx; en local, un plugin de Vite con la misma función. La respuesta lleva `Cache-Control: private, no-store` y `Vary: Cookie, Accept-Language`.
+- **Cambiar de idioma**: un enlace discreto en el pie ("English · Español") lleva a la misma página, con su query, en el otro idioma. No hay selector en la barra de navegación.
+- **Cuenta**: cada página con prefijo deja su idioma en la cookie `sp-lang` (un año) y, con sesión iniciada, si `User.preferredLanguage` es otro, lo actualiza (`PUT /api/users/me/language`) para que los correos salgan en ese idioma.
+- **Enlaces que salen del servidor**: los correos enlazan a páginas en el idioma del destinatario (`/es/verify?token=…`); las vueltas de Google y Discord (login, `/signup/username`, `oauth_error`, Connected accounts) van al idioma de la página donde se pulsó el botón (el botón envía `lang`), o al de la cookie, o al de la cuenta.
+- **SEO**: cada página pone en `<head>` su `canonical` en su idioma y `<link rel="alternate" hreflang>` para `en`, `es` y `x-default` (la dirección sin idioma, que redirige según el visitante). No hay sitemap.
+- **Textos**: todos los de la interfaz (navegación, páginas, formularios, mensajes, títulos de pestaña, textos alternativos y `aria-label`) están en `shared/locales/<idioma>.json`, organizados por página o sección. Cada idioma es un trozo aparte que solo se descarga si se usa. Los términos competitivos se dejan como los usa la comunidad (set, lead, OU, Tier, switch-in…).
+- **Errores**: el backend responde con códigos (`INVALID_CREDENTIALS`, `WRONG_CODE`…) y parámetros, y el frontend los pone en palabras en el idioma elegido; lo mismo los mensajes de validación y análisis de `shared/`.
+- **Fechas y números** con `Intl` en el idioma elegido.
+- **Datos de Pokémon**: los nombres de Pokémon, movimientos, objetos y habilidades se muestran en el idioma elegido con los nombres oficiales de PokéAPI (columna `names`, servida por `GET /api/pokemon/names/:language`), y en inglés si falta alguno. Las formas usan el nombre de la forma de PokéAPI ("Rotom Lavado", "Mega-Charizard X"); si PokéAPI solo nombra la forma, se antepone la especie ("Rattata (Forma de Alola)"). Tipos y naturalezas están en los archivos de idioma. Los buscadores encuentran por el nombre en el idioma elegido y por el inglés, sin distinguir acentos ni mayúsculas. **La exportación a Showdown siempre va en inglés.**
+- **Sin traducir**: lo que escriben los usuarios (equipos, mensajes del foro) y los nombres y descripciones de las categorías del foro, que crean los admins.
+- **Añadir un idioma**: crear `shared/locales/<código>.json` con las mismas claves que `en.json` (un test comprueba que no falte ninguna) y ejecutar `npm run data:names` para los nombres de Pokémon. La lista de idiomas sale de esa carpeta, en la web, en el backend y en la redirección, y su prefijo funciona solo (`vercel.json` y nginx aceptan cualquier prefijo de dos letras). Si debe elegirse por país, se añaden sus países a `COUNTRY_LANGUAGES` en `shared/languageRoute.js`.
 
 ---
 
@@ -417,7 +439,7 @@ Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones 
 
 ### 7.4 Correos
 
-Los 16 emails transaccionales comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
+Los 16 emails transaccionales se envían en el idioma de la cuenta y comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
 
 ---
 
@@ -463,6 +485,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 |---|---|---|
 | GET | `/users/me/sessions` | Sesiones abiertas |
 | DELETE | `/users/me/sessions`, `/users/me/sessions/:id` | Cierra las demás sesiones o una concreta |
+| PUT | `/users/me/language` | Guarda en la cuenta el idioma de la página (para los correos) |
 | GET | `/users/:username` | Perfil público |
 
 ### 8.4 Formatos y Pokémon
@@ -475,6 +498,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | GET | `/pokemon` | Pokémon legales en el formato indicado |
 | GET | `/pokemon/sets?ids=` | Sets recomendados legales (hasta 12 Pokémon) |
 | GET | `/pokemon/:id/options` | Opciones para un set hecho a mano |
+| GET | `/pokemon/names/:language` | Nombres de Pokémon, movimientos, objetos y habilidades en ese idioma, por su nombre inglés (cacheable) |
 | POST | `/pokemon/import` | Importa un equipo en texto de Showdown |
 
 ### 8.5 Equipos, generador y compartir
@@ -493,7 +517,8 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | PATCH / DELETE | `/teams/:id` | Edita los metadatos o borra el equipo |
 | POST | `/generator/generate` | Generate Team |
 | GET | `/share/teams/:id`, `/share/teams/:id/image.png` | Metadatos de vista previa e imagen PNG de un equipo público |
-| GET | `/share/page/:id` | La página `/teams/:id` (el `index.html` con la vista previa del equipo), llamada directamente; Express sirve lo mismo en `/teams/:id`, que es lo que llega de Vercel |
+| GET | `/share/page/:id?lang=` | La página de un equipo (la página compilada con su vista previa), llamada directamente; Express sirve lo mismo en `/:lang/teams/:id`, que es lo que llega de Vercel |
+| GET | cualquier página sin idioma (fuera de `/api`) | 302 a la misma dirección en el idioma del visitante (ver §5.13) |
 
 ### 8.6 Foro, moderación, contribuciones y administración
 
@@ -526,8 +551,8 @@ Más detalle en `Showdown_Planner_Verificacion_Email.md`.
 
 - **Instalación**: `npm ci` en `backend/` y `frontend/`.
 - **Build**: `prisma generate` (backend) + `vite build` (frontend). Salida: `frontend/dist`.
-- **Función**: `api/index.js` (Node 24), que incluye el cliente Prisma generado, `shared/`, las fuentes, la lista de dominios desechables, el generador, `lib/` y el `frontend/dist/index.html` compilado (si faltara, lo pide una vez a `PUBLIC_URL`).
-- **Rewrites**: `/api/(.*)` → `/api`; `/teams/:id(c[a-z0-9]{24})` → `/api`, la función, que recibe la URL original (la página del equipo con su vista previa y las mismas cabeceras de seguridad que el resto; solo para ids de equipo, que son cuid, así que `/teams/compare` sigue siendo estática); el resto → `/index.html` (SPA).
+- **Función**: `api/index.js` (Node 24), que incluye el cliente Prisma generado, `shared/`, las fuentes, la lista de dominios desechables, el generador, `lib/` y la página compilada, `frontend/dist/app.html` (si faltara, la pide una vez a `PUBLIC_URL`). La build guarda `index.html` como `app.html` para que Vercel no lo sirva directamente en `/` y la raíz llegue a la redirección de idioma.
+- **Rewrites**: `/api/(.*)` → `/api`; `/:lang([a-z]{2})/teams/:id(c[a-z0-9]{24})` → `/api`, la función, que recibe la URL original (la página del equipo con su vista previa y las mismas cabeceras de seguridad que el resto; solo para ids de equipo, que son cuid, así que `/es/teams/compare` sigue siendo estática); `/:lang([a-z]{2})` y `/:lang([a-z]{2})/(.*)` → `/app.html` (SPA); el resto (direcciones sin idioma) → `/api`, que responde con el 302 al idioma del visitante.
 - **Cabeceras**: CSP y seguridad en todo lo que no es `/api/`; caché inmutable de un año en `/assets/`.
 - **Cron**: `GET /api/cron/cleanup` todos los días a las 03:00 UTC.
 - **Región**: `fra1` (Fráncfort).
@@ -536,7 +561,7 @@ Más detalle en `Showdown_Planner_Verificacion_Email.md`.
 
 - `DATABASE_URL` = conexión *pooled* (la que usa la app).
 - `DIRECT_URL` = conexión directa, que necesita `prisma migrate deploy`.
-- Las migraciones y la carga de datos se lanzan aparte, antes de desplegar código con migraciones nuevas: `prisma migrate deploy`, `npm run data:formats`, `npm run data:import`.
+- Las migraciones y la carga de datos se lanzan aparte, antes de desplegar código con migraciones nuevas: `prisma migrate deploy`, `npm run data:formats`, `npm run data:import` y `npm run data:names`. Las migraciones que solo añaden columnas con valor por defecto (como la de idiomas) no rompen el código que ya está desplegado, así que se aplican antes del push.
 
 ### 10.3 Dominio y email
 
@@ -596,9 +621,10 @@ Los datos se importan con scripts y no se editan a mano (salvo los sets, desde e
 | `data:learnsets` | Showdown | Learnsets, objetos, habilidades y eventos |
 | `data:abilities` | Estadísticas de uso de Smogon | Habilidad deducida para los sets que no la indican |
 | `data:event-ivs` | Showdown (eventos) | IVs de los sets que deben venir de un evento y si el set obliga a ser shiny o a no serlo |
+| `data:names` | PokéAPI (GraphQL) | Nombres de Pokémon, formas, movimientos, objetos y habilidades en los otros idiomas de `shared/locales`. Cuatro consultas, con caché local ignorada por git (`backend/.cache/pokeapi/`), pausas entre consultas y reintentos; repetirlo no escribe nada que no haya cambiado (`--refresh` vuelve a preguntar a PokéAPI) |
 | `data:disposable` | Lista pública | Dominios de email desechables |
 
-Otros scripts de mantenimiento: `teams:rescore` (recalcula la Team Score de las versiones guardadas), `teams:import` (copia los equipos de un usuario de una base de datos a otra, p. ej. de desarrollo a producción, sin repetir los que ya existen), `og-image` (regenera la imagen de vista previa de los enlaces), y `email:preview` / `email:send-test` (generan los 16 correos en archivos locales o los envían a un Mailpit local para revisarlos, sin pasar por el proveedor real).
+Otros scripts de mantenimiento: `teams:rescore` (recalcula la Team Score de las versiones guardadas), `teams:import` (copia los equipos de un usuario de una base de datos a otra, p. ej. de desarrollo a producción, sin repetir los que ya existen), `og-image` (regenera la imagen de vista previa de los enlaces), y `email:preview` / `email:send-test` (generan los 16 correos en cada idioma en archivos locales o los envían a un Mailpit local para revisarlos, sin pasar por el proveedor real).
 
 ---
 

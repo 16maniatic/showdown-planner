@@ -18,7 +18,7 @@
 | Google / Discord | Ningún código (el proveedor ya ha comprobado la identidad); si se vincula a una cuenta que ya existía, un aviso | Elegir username: 10 min | — |
 | Desvincular Google / Discord (Settings) | Código de 6 dígitos y, al terminar, un aviso | 10 min | 5 por código |
 
-Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. Los 16 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
+Todos los emails se envían en el **idioma de la cuenta** (`User.preferredLanguage`: inglés, que es el valor por defecto, o español), en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. El enlace de registro, que sale antes de que exista la cuenta, va en el idioma en el que se rellenó el formulario (`PendingRegistration.language`), y el aviso de "ya tienes cuenta" va en el idioma de la cuenta que ya existe, no en el del formulario. Los 16 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
 
 ---
 
@@ -251,9 +251,11 @@ Si se alcanza el tope diario, los formularios públicos responden igual que siem
 - **Envío en segundo plano**: la petición no espera al proveedor. En Vercel se usa `waitUntil` (`@vercel/functions`) para que la función no se congele antes de que salga el email. Así el tiempo de respuesta no revela si se ha enviado un email.
 - Los errores de envío se registran en los logs, sin mostrarlos al usuario ni incluir códigos o enlaces.
 - En producción, si falta `SMTP_URL`, el email **no se envía** y solo se registra el asunto (nunca se escriben códigos ni enlaces en los logs).
-- Los enlaces de los emails se construyen con `PUBLIC_URL` (https obligatorio en producción).
+- Los enlaces de los emails se construyen con `PUBLIC_URL` (https obligatorio en producción) y llevan el idioma del correo delante (`/es/verify?token=…`, `/en/reset-password?token=…`). Los enlaces de correos enviados antes, sin idioma, siguen funcionando: el servidor los redirige (302, con el token en la query) al idioma del visitante.
 
 ### Plantillas
+
+Los asuntos de la tabla son los ingleses; cada plantilla tiene su versión en español, con los mismos datos.
 
 | Email (asunto) | Contenido | Prioridad |
 |---|---|---|
@@ -278,6 +280,8 @@ Si se alcanza el tope diario, los formularios públicos responden igual que siem
 
 Los 16 correos se construyen con **una única plantilla común**, que genera a la vez el HTML y el texto plano a partir de las mismas piezas (título, párrafos, código, botón y aviso). Así todos comparten diseño y ningún correo sale sin su versión en texto plano.
 
+- **Idiomas**: los textos están en los mismos archivos de idioma que la web (`shared/locales/<idioma>.json`, sección `emails`; el frontend la deja fuera de lo que descarga el navegador). Cada plantilla recibe el idioma; uno que la web no tenga, o un texto que falte, sale en inglés. El `<html lang>` del correo, las comillas del texto plano y la descripción del navegador del código de inicio de sesión ("Firefox en Windows") siguen el idioma, y la fecha de los avisos de vinculación se escribe con `Intl` en ese idioma, siempre en UTC ("4 December 2026, 11:45 UTC" / "4 de diciembre de 2026, 11:45 UTC").
+
 - **HTML apto para clientes de correo**: maquetación con tablas, todos los estilos en línea, ancho máximo de **560 px** centrado, sin CSS externo, imágenes, SVG ni JavaScript. Para Outlook de escritorio hay un ancho fijo y un ajuste de fuente dentro de comentarios condicionales que solo lee Outlook.
 - **Colores de la web** (tema claro de la paleta compartida): fondo Merino `#F5EEDD`, tarjeta blanca, cabecera y acentos en Venice Blue `#16587B` y detalles (bordes y franja bajo la cabecera) en Rock Blue `#84B3CE`.
 - **Tipografía**: Geist con respaldo Helvetica/Arial y, para el código, Geist Mono con respaldo monoespaciado. Las fuentes web casi no funcionan en correo, así que la mayoría de clientes muestran el respaldo.
@@ -289,7 +293,7 @@ Los 16 correos se construyen con **una única plantilla común**, que genera a l
 - **Modo oscuro**: cada celda declara su propio color de fondo, así que un cliente en modo oscuro nunca deja texto oscuro sobre un fondo transparente.
 - Todo lo que escribe el usuario (username, emails) se escapa antes de entrar en el HTML.
 
-Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTML en archivos locales para abrirlos en el navegador, y otro manda las 16 plantillas a un buzón de pruebas local (Mailpit) con un transporte propio que solo acepta `localhost`.
+Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTML en archivos locales para abrirlos en el navegador, y otro manda las 16 plantillas a un buzón de pruebas local (Mailpit) con un transporte propio que solo acepta `localhost`. Los dos lo hacen en todos los idiomas de la web (32 correos con inglés y español).
 
 ---
 
