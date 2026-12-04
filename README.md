@@ -40,7 +40,8 @@ donaciones voluntarias de la página Support no desbloquean nada.
   que ya han salido más veces (nunca cero), y la elección del día queda guardada en la base de datos.
   Mientras carga se ve un skeleton; sin equipos públicos la sección no aparece.
 - **Cuentas** con verificación por email, inicio de sesión en dos pasos (código de 6 dígitos por
-  email) y dispositivos de confianza; **rangos**, **foro** con moderación, propuestas de sets y un
+  email) y dispositivos de confianza, o con **Google o Discord** (OAuth 2.0, sin código: el
+  proveedor ya verifica la identidad); **rangos**, **foro** con moderación, propuestas de sets y un
   panel de administración.
 
 ### Rangos
@@ -103,8 +104,8 @@ duplicar nada.
 | `teams:rescore` | Recalcula el Team Score de todas las versiones guardadas tras un cambio en el análisis. |
 | `teams:import` | Copia los equipos guardados de un usuario de una base de datos a otra (p. ej. de desarrollo a producción). El dueño se busca por username, solo inserta y no repite los equipos que ya existen. |
 | `og-image` | Regenera la imagen de vista previa de los enlaces con la paleta del tema claro. |
-| `email:preview` | Genera el HTML y el texto plano de los 12 correos con datos de ejemplo, para verlos en el navegador. |
-| `email:send-test` | Envía los 12 correos a un Mailpit local (solo `localhost`), con el nombre de la plantilla delante del asunto. |
+| `email:preview` | Genera el HTML y el texto plano de los 16 correos con datos de ejemplo, para verlos en el navegador. |
+| `email:send-test` | Envía los 16 correos a un Mailpit local (solo `localhost`), con el nombre de la plantilla delante del asunto. |
 
 **Colores.** La paleta de los dos temas se escribe en un único sitio; de ahí salen los tokens CSS,
 las imágenes de los equipos compartidos y la vista previa de los enlaces. Un test falla si los
@@ -123,7 +124,7 @@ Resumen de la organización del código (privado):
 │   │   ├── app.js          monta middlewares y routers bajo /api
 │   │   ├── server.js       arranque, limpieza periódica y apagado (fuera de Vercel)
 │   │   ├── config.js       configuración a partir de las variables de entorno
-│   │   ├── auth/           registro, login en dos pasos, sesiones, dispositivos, contraseñas, cambio de email, borrado de cuenta
+│   │   ├── auth/           registro, login en dos pasos, Google/Discord, sesiones, dispositivos, contraseñas, cambio de email, borrado de cuenta
 │   │   ├── teams/          equipos, versiones, estadísticas, tiradas de shiny
 │   │   ├── generator/      Generate Team en worker threads
 │   │   ├── formats/        configuración de cada formato y pool legal
@@ -187,7 +188,9 @@ mismo día mientras lo pide otra vez a la API.
 **Backend.** Una API REST en Express, organizada por dominios (`auth`, `teams`, `generator`…), cada
 uno con su router. Toda entrada se valida con Zod, y los errores salen como JSON desde un único
 manejador. La sesión es una cookie `httpOnly` con un token aleatorio del que solo se guarda el hash;
-el login pide además un código por email salvo en un dispositivo de confianza. Hay límites de
+el login pide además un código por email salvo en un dispositivo de confianza. "Continue with Google
+/ Discord" usa el flujo OAuth 2.0 con `fetch` (sin Passport), con un `state` en cookie, y crea la
+misma sesión; solo vincula una cuenta existente si el proveedor ha verificado su email. Hay límites de
 peticiones por IP y por usuario, comprobación de origen, Helmet y modo mantenimiento.
 
 **Shared.** Las reglas del juego están en JavaScript puro, sin dependencias: tabla de tipos por
@@ -199,7 +202,7 @@ referencia de qué es legal es siempre el validador de Showdown.
 **Base de datos.** PostgreSQL con Prisma 7 y migraciones versionadas. Los grandes bloques del
 esquema son:
 
-- Usuarios y seguridad: `User`, `Session`, `PendingRegistration`, `EmailCode`, `TrustedDevice`,
+- Usuarios y seguridad: `User`, `OAuthAccount`, `Session`, `PendingRegistration`, `EmailCode`, `TrustedDevice`,
   `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`.
 - Catálogo: `Pokemon`, `PokemonTier`, `Move`, `Item`, `Ability`, `Learnset`, `PokemonSet`,
   `SetProposal`.
@@ -243,7 +246,9 @@ Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01
 - **Variables de entorno** (solo nombres; los valores se configuran en Vercel y nunca se versionan):
   `DATABASE_URL`, `NODE_ENV`, `CLIENT_ORIGIN`, `PUBLIC_URL`, `TRUST_PROXY`, `CODE_SECRET`,
   `CRON_SECRET`, `REDIS_URL`, `SMTP_URL`, `SMTP_URL_FALLBACK` (opcional), `MAIL_FROM`,
-  `MAIL_DAILY_LIMIT` (opcional), `TURNSTILE_SECRET_KEY` y, para el build del frontend,
+  `MAIL_DAILY_LIMIT` (opcional), `TURNSTILE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+  `DISCORD_CLIENT_ID` y `DISCORD_CLIENT_SECRET` (opcionales: sin ellas no sale ese botón) y, para el
+  build del frontend,
   `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
 - **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
   (SPF y DKIM) para enviar desde una dirección propia.

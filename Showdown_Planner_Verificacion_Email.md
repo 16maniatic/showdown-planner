@@ -1,6 +1,6 @@
 # Showdown Planner — Verificación por email y seguridad de cuentas
 
-> Registro con verificación por email, verificación de cada inicio de sesión con un código, recuperación y cambio de contraseña, cambio de email y borrado de cuenta, según el código desplegado en **https://showdownplanner.com**. Sin claves, secretos ni datos privados.
+> Registro con verificación por email, verificación de cada inicio de sesión con un código, inicio de sesión con Google o Discord, recuperación y cambio de contraseña, cambio de email y borrado de cuenta, según el código desplegado en **https://showdownplanner.com**. Sin claves, secretos ni datos privados.
 
 ---
 
@@ -12,11 +12,13 @@
 | Inicio de sesión | Código de 6 dígitos | 10 min | 5 por código |
 | Olvidé mi contraseña | Enlace de restablecimiento | 15 min, un solo uso | — |
 | Cambio de contraseña (con sesión) | Código de 6 dígitos | 10 min | 5 por código |
-| Cambio de email | Enlace a la nueva dirección + aviso a la antigua | 15 min (enlace); 7 días (deshacer) | — |
+| Cambio de email | Enlace a la nueva dirección + aviso a la antigua (sin contraseña: antes, un código a la actual) | 15 min (enlace); 7 días (deshacer) | — (código: 5) |
 | Borrado de cuenta | Código de 6 dígitos | 10 min | 5 por código |
-| Avisos de seguridad | Contraseña cambiada, email cambiado, cuenta borrada | — | — |
+| Avisos de seguridad | Contraseña cambiada, email cambiado, cuenta borrada, cuenta de Google o Discord vinculada o desvinculada | — | — |
+| Google / Discord | Ningún código (el proveedor ya ha comprobado la identidad); si se vincula a una cuenta que ya existía, un aviso | Elegir username: 10 min | — |
+| Desvincular Google / Discord (Settings) | Código de 6 dígitos y, al terminar, un aviso | 10 min | 5 por código |
 
-Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. Los 12 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
+Todos los emails se envían en **inglés**, en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. Los 16 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
 
 ---
 
@@ -108,6 +110,55 @@ Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y 
 - La cookie de otro usuario en el mismo navegador no cuenta.
 - En **Settings** se ven y se revocan uno a uno o todos (`GET/DELETE /api/auth/devices`).
 
+### 3.6 Inicio de sesión con Google o Discord
+
+Los paneles **Log in** y **Register** tienen los botones **"Continue with Google"** y **"Continue with Discord"** sobre el formulario, separados por un "or". Usan el flujo OAuth 2.0 *authorization code*, implementado con `fetch` y sin librerías (`src/auth/oauth.js`). El login con email y contraseña no cambia.
+
+1. **`GET /api/auth/google` o `/api/auth/discord`**: genera un `state` aleatorio de 32 bytes, lo guarda en la cookie `oauth_state` (HttpOnly, SameSite=Lax, ruta `/api/auth`, 10 min) junto con el "Keep me logged in" del formulario y la página a la que volver (solo rutas del propio sitio, para que no sirva de redirección abierta), y redirige al proveedor. Los scopes son `openid email profile` en Google y `identify email` en Discord.
+2. **`GET /api/auth/<proveedor>/callback`**:
+   - la cookie se borra siempre, al primer uso;
+   - el `state` de la URL tiene que coincidir con el de la cookie (comparación en tiempo constante). Así solo vale en el navegador que pulsó el botón, lo que impide el *login CSRF*;
+   - se cambia el `code` por un token de acceso y se lee el perfil (id, email, si el proveedor lo ha verificado y nombre). El token se usa una sola vez y no se guarda.
+3. Según el perfil:
+   - **ya hay un `OAuthAccount`** con ese proveedor e id → se inicia sesión con su usuario. Va por el id, así que sigue funcionando aunque el email cambie en el proveedor;
+   - **hay un usuario con el mismo email y el proveedor lo da por verificado** (`email_verified` en Google, `verified` en Discord) → se vincula la cuenta, se envía al email de la cuenta el aviso **"Google/Discord was linked to your Showdown Planner account"** y se inicia sesión. Las cuentas nuevas creadas con Google o Discord no lo reciben;
+   - **el email no está verificado** → no se vincula ni se crea nada, y se vuelve al login con un aviso;
+   - **no hay ningún usuario** → el perfil se guarda **10 minutos** en Upstash Redis detrás de un token aleatorio en la cookie `oauth_signup` (ruta `/api/auth/oauth`), y el navegador va a **`/signup/username`**. Esa página pide el username y la casilla "I'm 14 or older", con las mismas reglas que el registro; el username tampoco puede estar reservado por un registro pendiente. `POST /api/auth/oauth/signup` crea en una transacción el `User` (rol BASIC, **sin contraseña**) y el `OAuthAccount`, y entonces inicia sesión. Como en el registro normal, se rechazan los emails desechables.
+4. **Sin código por email**: el proveedor ya ha comprobado quién es, igual que el enlace de verificación en el registro. La sesión es **la misma que con contraseña** (`startSession`, con o sin "Keep me logged in") y no marca el dispositivo como de confianza.
+5. **Mismas reglas que el login normal**:
+   - el límite de **10 logins fallidos cada 15 min por IP** es un único contador para la contraseña, los callbacks y el paso del username;
+   - solo pueden entrar las cuentas no borradas, porque no hay baneo de cuenta: una restricción del foro solo deja fuera del foro (Especificación §33), se entre como se entre.
+6. **Errores**: si el usuario cancela en el proveedor, el `state` no cuadra, el proveedor falla, se supera el límite o el email no sirve, el navegador vuelve a `/login?oauth_error=<motivo>` y la página lo explica en palabras. Nunca acaba en una página en blanco ni en un JSON.
+7. **Redirect URI**: `PUBLIC_URL` + `/api/auth/<proveedor>/callback`, o el primer `CLIENT_ORIGIN` si `PUBLIC_URL` está vacía. En local pasa por el proxy de Vite (puerto 5173), de modo que las cookies quedan en el mismo origen que la web.
+
+### 3.7 Cuentas conectadas (Settings)
+
+El apartado **Connected accounts** de Settings tiene una fila por proveedor con su logo, si está vinculado y, en ese caso, el email de esa cuenta del proveedor. Es el último que nos dio, guardado en `OAuthAccount.email` solo para mostrarlo; nunca sirve para entrar. Lo devuelve `GET /api/auth/oauth/accounts`.
+
+**Vincular** ("Link") sirve con cualquier email, no solo con el de la cuenta. La vinculación automática por email verificado del §3.6 no cambia.
+
+- Usa las mismas rutas y redirect URIs que el login: `GET /api/auth/<proveedor>?intent=link`, que solo funciona con la sesión iniciada (sin ella vuelve al login). El `state` de la cookie lleva además el modo y el id del usuario de la sesión.
+- En el callback se comprueba, además del `state`, que el navegador sigue con la sesión de **ese mismo usuario**. Si ha cerrado sesión o ha entrado otra cuenta entretanto, no se vincula nada.
+- El resultado se muestra siempre de vuelta en Settings (`/profile/settings?oauth=<resultado>`). En este modo **nunca** se inicia sesión ni se crean usuarios:
+  - ya vinculada a este usuario → nada que hacer, con un aviso;
+  - vinculada a **otro** usuario → no se mueve: *"This Google account is already linked to another Showdown Planner account."*;
+  - el usuario ya tiene **otra** cuenta de ese proveedor → error. Como máximo una por proveedor, garantizado también en la base de datos (`@@unique([userId, provider])`). Lo mismo al entrar: una segunda cuenta del mismo proveedor con el email verificado de la cuenta no se vincula;
+  - si no → se crea el `OAuthAccount` y se envía el aviso de cuenta vinculada.
+- Mismo límite de fallos que el resto de OAuth y el mismo `state` de un solo uso. Un `state` de otro navegador o de otro usuario no sirve.
+
+**Desvincular** ("Unlink"):
+
+- `POST /api/auth/oauth/unlink/request` envía un **código de 6 dígitos** (10 min, 5 intentos) y `POST /api/auth/oauth/unlink/confirm` lo comprueba y desvincula.
+- El id del código empieza por el proveedor y forma parte de su HMAC, así que un código pedido para Google no desvincula Discord.
+- **Nunca deja la cuenta sin forma de entrar**: si la cuenta no tiene contraseña y es su único proveedor, se rechaza, también al confirmar por si algo cambió entretanto. Settings desactiva el botón y explica que antes hay que poner una contraseña o vincular otro proveedor.
+- Al terminar se envía el aviso **"Google/Discord was unlinked from your Showdown Planner account"**.
+
+**Cuentas sin contraseña.** Las creadas con Google o Discord no tienen contraseña (`passwordHash` nulo):
+
+- si se intenta el login normal con ellas, la respuesta lo dice claramente: *"This account signs in with Google. Use the "Continue with Google" button, or set a password with "Forgot your password?"."*. Esto revela que el email tiene cuenta, a diferencia del error genérico, pero se responde después de la pasada completa de argon2 y cuenta como fallo para los límites;
+- "Olvidé mi contraseña" y el cambio de contraseña desde Settings sirven también para ponerla por primera vez (§4);
+- el cambio de email y el borrado de cuenta piden un código por email en lugar de la contraseña (§5, §6).
+
 ---
 
 ## 4. Contraseñas
@@ -123,7 +174,7 @@ Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y 
 
 ### 4.2 Cambio de contraseña con sesión iniciada
 
-1. `POST /api/auth/password/change/request` con la **contraseña actual** → se envía un **código de 6 dígitos** (10 min, 5 intentos). Llamarlo otra vez equivale a reenviar.
+1. `POST /api/auth/password/change/request` con la **contraseña actual** → se envía un **código de 6 dígitos** (10 min, 5 intentos). Llamarlo otra vez equivale a reenviar. Una cuenta sin contraseña (Google o Discord) no manda ninguna: le basta el código para poner la primera, porque la sesión y el buzón sustituyen a la contraseña. "Olvidé mi contraseña" (§4.1) también sirve para eso.
 2. `POST /api/auth/password/change/confirm` con el código y la nueva contraseña. La nueva contraseña se valida antes de gastar un intento del código.
 3. En una transacción: se cambia el hash, se cierran **las demás sesiones** (la actual se mantiene), se revocan los demás dispositivos de confianza y se cancelan enlaces de restablecimiento y cambios de email pendientes.
 4. Aviso por email de que la contraseña ha cambiado.
@@ -132,18 +183,18 @@ Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y 
 
 ## 5. Cambio de email
 
-1. `POST /api/auth/email/change/request` con la nueva dirección y la **contraseña actual**.
+1. `POST /api/auth/email/change/request` con la nueva dirección y la **contraseña actual**. Una cuenta sin contraseña manda primero solo la nueva dirección, lo que envía un **código de 6 dígitos a la dirección actual** (10 min, 5 intentos), y repite la petición con ese código.
 2. Se envía un **enlace de 15 minutos y un solo uso a la nueva dirección**, y un aviso a la actual de que se ha pedido el cambio.
 3. El email **solo cambia al confirmar** desde `/confirm-email` (con un `POST`, nunca solo por abrir el enlace).
    - Si se confirma en el navegador donde hay sesión, esa sesión y ese dispositivo se mantienen; si no, se cierran todas las sesiones y se revocan todos los dispositivos.
    - Se anulan los códigos y enlaces enviados a la dirección antigua.
-4. La dirección antigua recibe **"Your email has changed"** con un enlace **"deshacer" válido 7 días** (`/undo-email`). Usarlo devuelve la cuenta a esa dirección, cierra todas las sesiones, revoca los dispositivos y lleva a elegir una contraseña nueva. En una cadena de cambios, la dirección original conserva la última palabra.
+4. La dirección antigua recibe **"Your email has changed"** con un enlace **"deshacer" válido 7 días** (`/undo-email`). Usarlo devuelve la cuenta a esa dirección, cierra todas las sesiones, revoca los dispositivos, desvincula las cuentas de Google o Discord vinculadas desde el cambio (pudieron entrar por la dirección que se deshace) y lleva a elegir una contraseña nueva. En una cadena de cambios, la dirección original conserva la última palabra.
 
 ---
 
 ## 6. Borrado de cuenta
 
-Desde **Settings**: contraseña actual → **código de 6 dígitos** por email (10 min, 5 intentos) → confirmación. Se borran los equipos, sesiones, dispositivos, propuestas pendientes y todos los tokens. La fila del usuario se conserva como **"Deleted user"**, sin email ni contraseña, para que sus mensajes del foro no dejen huecos en los hilos. Se envía un aviso final de cuenta borrada.
+Desde **Settings**: contraseña actual (solo si la cuenta tiene) → **código de 6 dígitos** por email (10 min, 5 intentos) → confirmación. Se borran los equipos, sesiones, dispositivos, propuestas pendientes, las cuentas de Google o Discord vinculadas y todos los tokens. La fila del usuario se conserva como **"Deleted user"**, sin email ni contraseña, para que sus mensajes del foro no dejen huecos en los hilos. Se envía un aviso final de cuenta borrada.
 
 ---
 
@@ -155,7 +206,7 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 
 | Acción | Límite | Clave |
 |---|---|---|
-| Login fallido | 10 / 15 min (solo cuentan los fallos) | IP |
+| Login fallido (contraseña, callbacks de Google/Discord, también al vincular, y elección de username, un solo contador) | 10 / 15 min (solo cuentan los fallos) | IP |
 | Login: Turnstile obligatorio | Desde 5 fallos / 15 min | Identificador escrito |
 | Códigos de login enviados | 5 / 15 min | Cuenta |
 | Comprobar código de login | 10 / 15 min (además de 5 por código) | IP |
@@ -172,12 +223,13 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Cambio de email: preview + confirm | 20 / 15 min | IP |
 | Deshacer cambio de email | 20 / 15 min | IP |
 | Borrado de cuenta | 5 fallos / 15 min · códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
+| Desvincular Google / Discord | Códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
 
 ### 7.2 Límites de envío de email
 
 | Límite | Valor | Notas |
 |---|---|---|
-| Por destinatario | **3 emails / hora** a la misma dirección | No aplica a los códigos pedidos por un usuario ya identificado (login, cambio de contraseña, borrado), que tienen sus propios límites por usuario, ni a los avisos de seguridad tras un cambio autenticado |
+| Por destinatario | **3 emails / hora** a la misma dirección | No aplica a los códigos pedidos por un usuario ya identificado (login, cambio de contraseña, borrado, desvincular), que tienen sus propios límites por usuario, ni a los avisos de seguridad tras un cambio autenticado o al vincular o desvincular Google/Discord |
 | Tope diario propio | `MAIL_DAILY_LIMIT` (380 por defecto), por fecha UTC | Por debajo de la cuota gratuita del proveedor |
 | Reserva para emails críticos | Los emails de registro (prioridad *normal*) se cortan al **75 %** del tope diario | Así siempre queda margen para códigos de login, contraseñas y avisos de seguridad (prioridad *alta*) |
 
@@ -216,11 +268,15 @@ Si se alcanza el tope diario, los formularios públicos responden igual que siem
 | Your Showdown Planner email has changed | A la dirección antigua: aviso con el enlace para deshacer (7 días) | Alta |
 | Your former Showdown Planner account changed its email again | A una dirección que aún guarda un enlace para deshacer, si el email vuelve a cambiar: le recuerda que ese enlace sigue valiendo | Alta |
 | Your code to delete your Showdown Planner account | Código de borrado de cuenta (10 min) | Alta |
+| Your code to change your Showdown Planner email | Cuenta sin contraseña: código a la dirección actual antes de cambiar el email (10 min) | Alta |
+| Google / Discord was linked to your Showdown Planner account | Al vincular una cuenta de Google o Discord a una cuenta que ya existía, por email verificado al entrar o desde Settings (no al crear una cuenta nueva con ellos): qué proveedor y cuándo (fecha y hora en UTC), con botón para cambiar la contraseña (o ponerla, vía "olvidé mi contraseña") y la indicación de escribir a contact@showdownplanner.com para desvincularla si no fue el usuario | Alta |
+| Your code to unlink Google / Discord from your Showdown Planner account | Código para desvincular ese proveedor desde Settings (10 min) | Alta |
+| Google / Discord was unlinked from your Showdown Planner account | Aviso tras desvincular: qué proveedor y cuándo (UTC), con botón para cambiar la contraseña y la dirección de contacto si no fue el usuario | Alta |
 | Your Showdown Planner account has been deleted | Aviso final de cuenta borrada | Alta |
 
 ### Diseño de los correos
 
-Los 12 correos se construyen con **una única plantilla común**, que genera a la vez el HTML y el texto plano a partir de las mismas piezas (título, párrafos, código, botón y aviso). Así todos comparten diseño y ningún correo sale sin su versión en texto plano.
+Los 16 correos se construyen con **una única plantilla común**, que genera a la vez el HTML y el texto plano a partir de las mismas piezas (título, párrafos, código, botón y aviso). Así todos comparten diseño y ningún correo sale sin su versión en texto plano.
 
 - **HTML apto para clientes de correo**: maquetación con tablas, todos los estilos en línea, ancho máximo de **560 px** centrado, sin CSS externo, imágenes, SVG ni JavaScript. Para Outlook de escritorio hay un ancho fijo y un ajuste de fuente dentro de comentarios condicionales que solo lee Outlook.
 - **Colores de la web** (tema claro de la paleta compartida): fondo Merino `#F5EEDD`, tarjeta blanca, cabecera y acentos en Venice Blue `#16587B` y detalles (bordes y franja bajo la cabecera) en Rock Blue `#84B3CE`.
@@ -233,7 +289,7 @@ Los 12 correos se construyen con **una única plantilla común**, que genera a l
 - **Modo oscuro**: cada celda declara su propio color de fondo, así que un cliente en modo oscuro nunca deja texto oscuro sobre un fondo transparente.
 - Todo lo que escribe el usuario (username, emails) se escapa antes de entrar en el HTML.
 
-Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTML en archivos locales para abrirlos en el navegador, y otro manda las 12 plantillas a un buzón de pruebas local (Mailpit) con un transporte propio que solo acepta `localhost`.
+Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTML en archivos locales para abrirlos en el navegador, y otro manda las 16 plantillas a un buzón de pruebas local (Mailpit) con un transporte propio que solo acepta `localhost`.
 
 ---
 
@@ -262,6 +318,8 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 | `__Host-sp_session` | HttpOnly, Secure, SameSite=Lax, Path=/ | 30 días con "Remember me"; si no, hasta cerrar el navegador (24 h máx. en el servidor) |
 | `__Secure-trusted_device` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth | 30 días |
 | `__Secure-login_challenge` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/login | 10 min |
+| `__Secure-oauth_state` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth | 10 min (se borra al volver del proveedor) |
+| `__Secure-oauth_signup` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/oauth | 10 min |
 
 - Sesiones de servidor en PostgreSQL; las caducadas se borran al leerlas y en la limpieza diaria.
 - `lastUsedAt` se actualiza como mucho una vez por hora.
@@ -269,7 +327,8 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 
 ### 9.4 Otras defensas
 
-- **CSRF**: cookies `SameSite=Lax` y rechazo (403) de las peticiones que modifican datos desde un `Origin` no permitido.
+- **CSRF**: cookies `SameSite=Lax` y rechazo (403) de las peticiones que modifican datos desde un `Origin` no permitido. En Google/Discord, el `state` atado a la cookie impide el login CSRF.
+- **Google/Discord**: solo se vincula por email si el proveedor lo ha verificado; `next` solo acepta rutas del propio sitio; las respuestas llevan `Cache-Control: no-store`.
 - **Cabeceras**: `helmet` en la API; CSP estricta, `X-Frame-Options: DENY`, `nosniff` y `Referrer-Policy` en la web (`vercel.json`).
 - **Validación** con Zod de todos los cuerpos, cuerpo JSON máximo de 20 kB y longitudes máximas en tokens y cookies.
 - **Condiciones de carrera**: consumo de enlaces y códigos en transacciones o `UPDATE`/`DELETE` condicionados; intentos contados de forma atómica.

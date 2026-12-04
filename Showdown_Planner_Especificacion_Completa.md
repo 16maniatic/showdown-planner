@@ -69,9 +69,10 @@ Módulos ES que usan tanto el frontend como el backend: tabla de tipos, reglas d
 |---|---|
 | **Vercel** | Aloja la web estática (`frontend/dist`) y la API como una única Vercel Function (`api/index.js`), región `fra1`. Cron diario de limpieza. |
 | **Neon** | PostgreSQL gestionado. La app usa la conexión *pooled*; las migraciones de Prisma, la directa. |
-| **Upstash Redis** | Contadores de rate limiting, límites de email y fallos de login, compartidos por todas las instancias serverless, y el equipo del día (hasta la próxima 01:00 de Madrid). |
+| **Upstash Redis** | Contadores de rate limiting, límites de email y fallos de login, compartidos por todas las instancias serverless, el equipo del día (hasta la próxima 01:00 de Madrid) y los registros con Google o Discord que esperan su username (10 min). |
 | **Brevo** | Proveedor SMTP principal para los emails transaccionales, enviados desde el dominio `showdownplanner.com`. Hay un proveedor de respaldo opcional por SMTP. |
 | **Cloudflare** | DNS del dominio. **Cloudflare Turnstile** como verificación anti-bots. |
+| **Google y Discord** | Inicio de sesión con OAuth 2.0 ("Continue with Google / Discord"), implementado con `fetch` y sin librerías. |
 | **PokéAPI** | Datos generales de Pokémon (al importar) e imágenes, que se cargan en vivo desde `raw.githubusercontent.com` y nunca se guardan en el repositorio. |
 | **Pokémon Showdown / Smogon (vía el proyecto pkmn)** | Formatos, banlists, tiers, learnsets, movimientos, objetos y habilidades (Showdown); sets recomendados y estadísticas de uso (Smogon). |
 
@@ -110,7 +111,7 @@ Vercel Cron (03:00 UTC) ──► GET /api/cron/cleanup (con secreto)
 │   ├── scripts/              # Importación de datos (PokéAPI, Showdown, Smogon), roles, foro…
 │   ├── assets/fonts/         # Fuentes para generar la imagen PNG de los equipos
 │   └── src/
-│       ├── auth/             # Registro, login en dos pasos, contraseñas, email, dispositivos, borrado
+│       ├── auth/             # Registro, login en dos pasos, Google/Discord, contraseñas, email, dispositivos, borrado
 │       ├── teams/            # Equipos, versiones, shiny, equipo del día
 │       ├── formats/          # Configuración de formatos y validación
 │       ├── pokemon/          # Catálogo, sets, opciones de sets a mano, importación de texto
@@ -143,10 +144,11 @@ PostgreSQL gestionado con Prisma 7. Identificadores `cuid()` salvo donde se indi
 
 | Modelo | Descripción | Relaciones |
 |---|---|---|
-| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id), `role`, `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). | 1:N con casi todo lo demás |
+| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id; nulo en las cuentas que solo usan Google o Discord hasta que ponen una), `role`, `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). | 1:N con casi todo lo demás |
+| `OAuthAccount` | Cuenta de Google o Discord que inicia sesión en un usuario: `provider` (enum `GOOGLE`, `DISCORD`), `providerAccountId` (el id del proveedor, que no cambia aunque cambie el email), `email` (opcional: el de esa cuenta del proveedor, solo para mostrarlo en Settings), `createdAt`. Único por (`provider`, `providerAccountId`) y por (`userId`, `provider`): como máximo una de cada proveedor por usuario. | N:1 `User` (cascade) |
 | `Session` | Sesión de servidor: `tokenHash` (SHA-256), `expiresAt`, `lastUsedAt`, `userAgent`. | N:1 `User` (cascade) |
 | `PendingRegistration` | Registro esperando el enlace del email; el `User` aún no existe. `tokenHash`, `expiresAt`, `verifyAttempts`. | — |
-| `EmailCode` | Código de 6 dígitos: `purpose` (`LOGIN`, `PASSWORD_CHANGE`, `ACCOUNT_DELETE`), `codeHash` (HMAC), `challengeHash`, `attempts`, `expiresAt`. | N:1 `User` |
+| `EmailCode` | Código de 6 dígitos: `purpose` (`LOGIN`, `PASSWORD_CHANGE`, `ACCOUNT_DELETE`, `EMAIL_CHANGE` en cuentas sin contraseña, `OAUTH_UNLINK`), `codeHash` (HMAC), `challengeHash`, `attempts`, `expiresAt`. | N:1 `User` |
 | `TrustedDevice` | Navegador que puede saltarse el código de login durante 30 días. | N:1 `User` |
 | `PasswordReset` | Enlace de "olvidé mi contraseña", de un solo uso. | N:1 `User` |
 | `EmailChange` | Cambio de email pendiente de confirmar en la nueva dirección. | N:1 `User` |
@@ -326,7 +328,7 @@ En Gen I nunca hay shiny, sea cual sea el rango. Límites de tiradas (compartido
 | Moderation, Reports, Forum Restrictions | MODERATOR |
 | Admin overview, Users, Roles, Bans, Appeals, Forum Management, Pokémon Sets, Set Proposals, System Stats | ADMIN |
 
-- **Settings**: cambiar email y contraseña, ver y revocar sesiones abiertas y dispositivos de confianza, y borrar la cuenta.
+- **Settings**: cambiar email y contraseña, ver y revocar sesiones abiertas y dispositivos de confianza, y borrar la cuenta. En una cuenta creada con Google o Discord, sin contraseña, la sección de contraseña sirve para poner la primera, y el cambio de email y el borrado piden un código por email en lugar de la contraseña. **Connected accounts** vincula Google o Discord a la cuenta aunque su email sea otro (con `?intent=link` sobre las mismas rutas, sin iniciar sesión ni crear usuarios) y los desvincula con un código por email, salvo que sea la única forma de entrar.
 
 ### 5.9 Foro
 
@@ -413,7 +415,7 @@ Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones 
 
 ### 7.4 Correos
 
-Los 12 emails transaccionales comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
+Los 16 emails transaccionales comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
 
 ---
 
@@ -439,6 +441,11 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | POST | `/auth/login` | Primer paso: identificador y contraseña |
 | POST | `/auth/login/verify-code` | Segundo paso: código de 6 dígitos |
 | POST | `/auth/login/resend-code` | Reenvía el código de login |
+| GET | `/auth/google`, `/auth/discord` | "Continue with Google / Discord": guarda el `state` en una cookie y redirige al proveedor. Con `?intent=link` y la sesión iniciada, vincula esa cuenta al usuario desde Settings |
+| GET | `/auth/google/callback`, `/auth/discord/callback` | Vuelta del proveedor: inicia sesión, vincula por email verificado o lleva a elegir username; los errores vuelven a `/login?oauth_error=` |
+| GET / POST | `/auth/oauth/signup` | Registro con Google o Discord pendiente: sus datos, y crearlo con el username elegido |
+| GET | `/auth/oauth/accounts` | Cuentas conectadas del usuario: proveedor, si está vinculado, su email y si se puede desvincular |
+| POST | `/auth/oauth/unlink/request`, `/auth/oauth/unlink/confirm` | Desvincular Google o Discord con código por email |
 | POST | `/auth/logout` | Cierra la sesión |
 | GET | `/auth/me` | Usuario actual (o `null`) |
 | GET / DELETE | `/auth/devices`, `/auth/devices/:id` | Lista y revoca dispositivos de confianza |
@@ -499,7 +506,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 ## 9. Seguridad (resumen)
 
 - Contraseñas con **argon2id** (parámetros OWASP); comparación en tiempo constante.
-- Login en **dos pasos** con código por email, salvo en dispositivos de confianza.
+- Login en **dos pasos** con código por email, salvo en dispositivos de confianza. Con **Google o Discord** no hay código (el proveedor ya ha comprobado la identidad), pero la sesión y el límite de fallos son los mismos; solo se vincula una cuenta existente si el proveedor ha verificado el email, y el `state` en cookie impide el login CSRF.
 - Sesiones de servidor con token aleatorio de 32 bytes; en la base de datos solo se guarda su SHA-256. Cookies `HttpOnly`, `Secure`, `SameSite=Lax` y con prefijo `__Host-` / `__Secure-`.
 - Comprobación de `Origin` contra CSRF, más `helmet` en la API.
 - **CSP** y cabeceras de seguridad para la web en `vercel.json` (`default-src 'self'`, solo Turnstile como script externo, imágenes de `raw.githubusercontent.com`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`).
@@ -545,7 +552,7 @@ Solo nombres; los valores nunca se publican.
 | `DIRECT_URL` | Solo para migraciones | Conexión directa de Neon para la CLI de Prisma |
 | `NODE_ENV` | Sí (`production`) | Activa cookies seguras y las comprobaciones de producción |
 | `CLIENT_ORIGIN` | Sí | Orígenes permitidos (https) |
-| `PUBLIC_URL` | Recomendable | Base de los enlaces de los emails y de las vistas previas |
+| `PUBLIC_URL` | Recomendable | Base de los enlaces de los emails, de las vistas previas y de las redirect URI de Google y Discord (vacía: el primer `CLIENT_ORIGIN`) |
 | `TRUST_PROXY` | Sí | Número de proxies delante (en Vercel, 1) para la IP real |
 | `CODE_SECRET` | Sí (32+ caracteres) | Clave HMAC de los códigos por email y de los tickets shiny |
 | `CRON_SECRET` | Sí en Vercel | Secreto de Vercel Cron para `/api/cron/cleanup` |
@@ -555,6 +562,8 @@ Solo nombres; los valores nunca se publican.
 | `MAIL_FROM` | Sí | Remitente del dominio verificado |
 | `MAIL_DAILY_LIMIT` | Opcional (380 por defecto) | Tope diario propio de emails |
 | `TURNSTILE_SECRET_KEY` | Sí | Secreto de Cloudflare Turnstile |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Opcionales | App OAuth de Google; sin ellas no se ofrece ese botón. Redirect URI: `PUBLIC_URL` + `/api/auth/google/callback` |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Opcionales | App OAuth de Discord; igual, con `/api/auth/discord/callback` |
 | `MAINTENANCE_MODE`, `MAINTENANCE_UNTIL` | Opcionales | Modo mantenimiento |
 | `GENERATOR_WORKERS` | Opcional | Hilos de Generate Team |
 | `PORT` | Solo fuera de Vercel | Puerto del servidor Express |
@@ -586,7 +595,7 @@ Los datos se importan con scripts y no se editan a mano (salvo los sets, desde e
 | `data:event-ivs` | Showdown (eventos) | IVs de los sets que deben venir de un evento y si el set obliga a ser shiny o a no serlo |
 | `data:disposable` | Lista pública | Dominios de email desechables |
 
-Otros scripts de mantenimiento: `teams:rescore` (recalcula la Team Score de las versiones guardadas), `teams:import` (copia los equipos de un usuario de una base de datos a otra, p. ej. de desarrollo a producción, sin repetir los que ya existen), `og-image` (regenera la imagen de vista previa de los enlaces), y `email:preview` / `email:send-test` (generan los 12 correos en archivos locales o los envían a un Mailpit local para revisarlos, sin pasar por el proveedor real).
+Otros scripts de mantenimiento: `teams:rescore` (recalcula la Team Score de las versiones guardadas), `teams:import` (copia los equipos de un usuario de una base de datos a otra, p. ej. de desarrollo a producción, sin repetir los que ya existen), `og-image` (regenera la imagen de vista previa de los enlaces), y `email:preview` / `email:send-test` (generan los 16 correos en archivos locales o los envían a un Mailpit local para revisarlos, sin pasar por el proveedor real).
 
 ---
 
