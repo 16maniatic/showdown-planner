@@ -472,7 +472,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | POST | `/auth/register` | Inicia el registro y envía el enlace de verificación |
 | POST | `/auth/verify/preview` | Datos del registro pendiente del enlace |
 | POST | `/auth/verify` | Confirma el registro con la contraseña y crea la cuenta |
-| POST | `/auth/resend-verification` | Reenvía el enlace |
+| POST | `/auth/resend-verification` | Reenvía el enlace (con Turnstile). Responde igual exista o no el email, y solo escribe a un registro pendiente |
 | POST | `/auth/login` | Primer paso: identificador y contraseña |
 | POST | `/auth/login/verify-code` | Segundo paso: código de 6 dígitos |
 | POST | `/auth/login/resend-code` | Reenvía el código de login |

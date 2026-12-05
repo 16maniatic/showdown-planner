@@ -59,7 +59,7 @@ Formulario ─► honeypot ─► Turnstile ─► validación ─► dominio de
 5. Si es correcta, en una transacción se consume el enlace, se comprueba que nadie haya cogido el username o el email entretanto y se crea el `User` con rango BASIC.
 6. Se inicia sesión directamente (buzón y contraseña ya demostrados) y, si el usuario lo marca, se recuerda el dispositivo.
 
-Si el enlace ha caducado, la página ofrece reenviarlo (`POST /api/auth/resend-verification`), lo que funciona mientras el registro pendiente siga guardado (24 h). Cada reenvío invalida el enlace anterior.
+Si el enlace ha caducado, la página ofrece reenviarlo (`POST /api/auth/resend-verification`), lo que funciona mientras el registro pendiente siga guardado (24 h). Cada reenvío invalida el enlace anterior. El reenvío (desde el enlace caducado, desde "¿No te llegó el email de verificación?" en el login y desde "Revisa tu email") exige **Turnstile**, como el registro, con un token nuevo en cada intento. La respuesta es siempre la misma, `202 { status: "verification_sent", email }`, tanto si el email no existe como si ya tiene cuenta o tiene un registro pendiente, y solo este último recibe correo: la web dice "Si hay una cuenta pendiente de activar con ese email, te hemos enviado un enlace nuevo". El enlace nuevo se genera y se envía después de responder (`inBackground`), para que el tiempo de respuesta tampoco distinga los casos.
 
 ---
 
@@ -213,7 +213,7 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Reenviar código de login | 1 / min y 5 / hora | Usuario |
 | Registro | 5 / hora | IP |
 | Verificar registro (preview + verify) | 20 / 15 min | IP |
-| Reenviar verificación | 10 / hora | IP |
+| Reenviar verificación | 10 / hora (más Turnstile) y 3 emails / hora por dirección, en silencio | IP · email |
 | Olvidé mi contraseña | 10 / hora | IP |
 | Restablecer contraseña | 20 / 15 min | IP |
 | Cambio de contraseña: contraseña actual errónea | 5 / 15 min | Usuario |
