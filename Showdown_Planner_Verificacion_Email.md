@@ -341,6 +341,16 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 - **Arranque seguro**: en producción la API no arranca sin `CODE_SECRET` (32+ caracteres) o con orígenes que no sean `https://`.
 - **Retención**: registros pendientes 24 h; códigos, enlaces, sesiones y dispositivos caducados se borran en la limpieza diaria (Vercel Cron).
 
+### 9.5 Registro de seguridad
+
+La tabla `SecurityEvent` guarda, con la IP, el navegador (máx. 200 caracteres) y unos pocos detalles en JSON:
+
+- **Login**: correcto (con contraseña y código, con dispositivo de confianza, con Google o Discord, cuenta nueva incluida), contraseña errónea con el identificador escrito aunque la cuenta no exista, código erróneo, bloqueo (Turnstile exigido al llegar a 5 fallos, o código sin intentos) y la primera petición que frena cada límite de peticiones en su ventana (una por clave y ventana, no una por petición). Los fallos de Google o Discord se guardan con su motivo, salvo "Cancelar".
+- **Cuenta**: vinculación (por email o desde Settings) y desvinculación de Google o Discord, cambio y restablecimiento de contraseña, cambio de email y su deshacer, cerrar sesión en los demás dispositivos, revocar los dispositivos de confianza y borrar la cuenta.
+- **Equipo**: cambios de rango, cerrar las sesiones de otro usuario, restricciones y su levantamiento, apelaciones, denuncias resueltas, mensajes retirados y temas moderados de otros usuarios, y propuestas de sets decididas, con quién lo hizo, sobre quién y qué.
+
+Nunca guarda contraseñas, códigos, tokens ni cookies: las claves de `metadata` que lo parezcan se descartan a cualquier profundidad. Se escribe después de responder (`inBackground`), así que no ralentiza ni rompe la petición: si falla, solo queda en el log de errores. Solo lo ven los ADMIN (panel → **Security log**, `GET /api/admin/security-events`, comprobado en el servidor), con filtros por tipo, usuario e IP y un aviso cuando una IP acumula 10 fallos de login o de código en la última hora, o una cuenta (o un identificador sin cuenta) 5. La limpieza diaria borra los eventos de más de **90 días**.
+
 ---
 
 ## 10. Pendiente / próximas mejoras

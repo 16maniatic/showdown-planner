@@ -158,6 +158,7 @@ PostgreSQL gestionado con Prisma 7. Identificadores `cuid()` salvo donde se indi
 | `EmailChange` | Cambio de email pendiente de confirmar en la nueva dirección. | N:1 `User` |
 | `EmailChangeUndo` | Enlace "deshacer el cambio" enviado a la dirección antigua (7 días). | N:1 `User` |
 | `RoleChange` | Auditoría de cambios de rango (de, a, quién). | N:1 `User` (objetivo y autor) |
+| `SecurityEvent` | Registro de seguridad: `type`, `userId` (de quién trata, o quién actuó en las acciones del equipo; el afectado va en `metadata.targetUserId`), `ip`, `userAgent` (máx. 200 caracteres) y `metadata` JSON, nunca con contraseñas, códigos, tokens ni cookies. Se guarda 90 días. | N:1 `User` (`onDelete: SetNull`) |
 
 Enum `Role`: `BASIC`, `PREMIUM`, `CONTRIBUTOR`, `MODERATOR`, `ADMIN`.
 
@@ -218,7 +219,8 @@ Vercel Cron llama una vez al día a `/api/cron/cleanup`, que borra o anonimiza:
 - registros pendientes con más de 24 h, códigos, enlaces, sesiones y tickets caducados;
 - el texto de mensajes del foro borrados, a los 12 meses del borrado;
 - propuestas de sets decididas, a los 12 meses;
-- denuncias, restricciones, apelaciones y cambios de rango: se anonimizan a los 2 años.
+- denuncias, restricciones, apelaciones y cambios de rango: se anonimizan a los 2 años;
+- eventos del registro de seguridad (`SecurityEvent`), a los 90 días.
 
 ---
 
@@ -334,7 +336,7 @@ En Gen I nunca hay shiny, sea cual sea el rango. Límites de tiradas (compartido
 | Profile, My Teams, Forum Activity, Statistics, Settings | BASIC |
 | Advanced Statistics, Contribution History (proponer sets) | CONTRIBUTOR |
 | Moderation, Reports, Forum Restrictions | MODERATOR |
-| Admin overview, Users, Roles, Bans, Appeals, Forum Management, Pokémon Sets, Set Proposals, System Stats | ADMIN |
+| Admin overview, Users, Roles, Bans, Appeals, Forum Management, Pokémon Sets, Set Proposals, System Stats, Security log | ADMIN |
 
 - **Settings**: cambiar email y contraseña, ver y revocar sesiones abiertas y dispositivos de confianza, y borrar la cuenta. En una cuenta creada con Google o Discord, sin contraseña, la sección de contraseña sirve para poner la primera, y el cambio de email y el borrado piden un código por email en lugar de la contraseña. **Connected accounts** vincula Google o Discord a la cuenta aunque su email sea otro (con `?intent=link` sobre las mismas rutas, sin iniciar sesión ni crear usuarios) y los desvincula con un código por email, salvo que sea la única forma de entrar.
 
@@ -538,7 +540,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | `/forum` | Público / con sesión | `GET /categories`, `GET/POST /topics`, `GET/PATCH/DELETE /topics/:id`, `POST /topics/:id/replies`, `PATCH/DELETE /posts/:id`, `POST/DELETE /posts/:id/like`, `POST /posts/:id/report`, `GET /me`, `/me/activity`, `GET/POST /me/appeals` |
 | `/moderation` | MODERATOR | `GET /overview`, `GET /reports`, `POST /posts/:id/resolve`, `GET /posts`, `GET/POST /restrictions`, `DELETE /restrictions/:id` |
 | `/contributions` | CONTRIBUTOR | `GET /pokemon`, `/catalog`, `/sets`, `GET/POST /`, `DELETE /:id` |
-| `/admin` | ADMIN | `GET /stats`, `GET /users`, `GET /users/:id`, `PATCH /users/:id/role`, `DELETE /users/:id/sessions`, `GET /role-changes`, `GET/POST/PATCH /forum/categories`, `GET /appeals`, `POST /appeals/:id/decision`, CRUD de `/sets` (+ `/:id/revert`), `GET /sets/proposals`, `POST /sets/proposals/:id/decision` |
+| `/admin` | ADMIN | `GET /stats`, `GET /users`, `GET /users/:id`, `PATCH /users/:id/role`, `DELETE /users/:id/sessions`, `GET /role-changes`, `GET /security-events` (registro de seguridad: `?page`, `type`, `user`, `ip`, más avisos de IPs y cuentas con muchos fallos en la última hora), `GET/POST/PATCH /forum/categories`, `GET /appeals`, `POST /appeals/:id/decision`, CRUD de `/sets` (+ `/:id/revert`), `GET /sets/proposals`, `POST /sets/proposals/:id/decision` |
 
 ---
 

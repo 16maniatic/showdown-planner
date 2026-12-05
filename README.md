@@ -228,7 +228,7 @@ referencia de qué es legal es siempre el validador de Showdown.
 esquema son:
 
 - Usuarios y seguridad: `User`, `OAuthAccount`, `Session`, `PendingRegistration`, `EmailCode`, `TrustedDevice`,
-  `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`.
+  `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`, `SecurityEvent` (registro de seguridad, 90 días).
 - Catálogo: `Pokemon`, `PokemonTier`, `Move`, `Item`, `Ability`, `Learnset`, `PokemonSet`,
   `SetProposal`.
 - Formatos: `Generation`, `GameRuleset`, `BattleFormat`, `Metagame`, `Regulation`, `FormatRules`,
