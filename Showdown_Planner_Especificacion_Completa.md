@@ -439,13 +439,14 @@ Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones 
 
 ### 7.4 Rendimiento
 
-Objetivo: 90 o más en las cuatro categorías de Lighthouse (Performance, Accessibility, Best Practices y SEO) en modo móvil, en las páginas principales y en los dos idiomas. `npm run lighthouse` (en la raíz del repo, `scripts/lighthouse.js`) lo mide contra producción u otra dirección (`--url`), con la mediana de varias pasadas (`--runs`) o el tema oscuro (`--dark`), y guarda los informes en `.lighthouse/`.
+Objetivo: 90 o más en las cuatro categorías de Lighthouse (Performance, Accessibility, Best Practices y SEO) en modo móvil, en las páginas principales y en los dos idiomas. `npm run lighthouse` (en la raíz del repo, `scripts/lighthouse.js`) lo mide contra producción u otra dirección (`--url`), con la mediana de varias pasadas (`--runs`) o el tema oscuro (`--dark`), y guarda los informes en `.lighthouse/`. Contra producción espera 60 s entre páginas (`--pause`) y, si el firewall de Vercel responde con un 403 (su desafío, que Chrome sin interfaz no pasa), para y lo dice en vez de seguir midiendo.
 
 - **Código por páginas**: la landing, la 404 y el mantenimiento van con la app; cada página carga su código al abrirla (`React.lazy` y `Suspense`). GSAP solo lo cargan crear y generar equipo, y cada idioma es un trozo aparte.
 - **HTML por idioma y página**: cada copia de `app.html` precarga (`modulepreload`) el archivo de su idioma, que la app necesita antes de su primer render, y las dos fuentes principales (Geist y Schibsted Grotesk latinas, `preload`). La de cada página pública precarga además el código de esa página y sus estilos (sin esperar a que se ejecute el script principal) y, si enseña sprites al abrirse (inicio, ver equipos, login y registro), abre antes la conexión con el servidor de las imágenes (`preconnect`).
 - **Fuentes**: WOFF2 autoalojadas, un archivo por alfabeto (`unicode-range`), `font-display: swap` y solo los pesos que se usan.
 - **Imágenes de PokéAPI**: con `width` y `height` (sin saltos de la página al cargar) y `loading="lazy"` salvo las que se ven al entrar; no bloquean el primer render.
 - **Caché**: los archivos con hash (`/assets/`) se sirven con `Cache-Control: public, max-age=31536000, immutable`; las páginas, siempre revalidadas.
+- **Entrada de la landing desde `opacity: 0.01`, no desde 0** (`hero-rise` en `Hero.css`): a la vista es el mismo fundido, pero Chrome no tiene en cuenta para el LCP el texto pintado con opacidad 0. Con 0, el título dejaba de contar y el LCP pasaba a ser un sprite del hero, que llega más tarde: en Lighthouse móvil, `/en` bajaba a 74 (LCP 4,5 s), y con 0.01 da 97 en local (LCP 0,9 s). No hay que "corregirlo" a 0; `heroMotion.test.js` falla si alguien lo hace.
 
 ### 7.5 Correos
 

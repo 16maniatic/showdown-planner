@@ -88,7 +88,8 @@ páginas y las reglas compartidas.
 
 `npm run lighthouse` pasa Lighthouse en modo móvil por las páginas principales en los dos idiomas y
 resume las puntuaciones de Performance, Accessibility, Best Practices y SEO de cada una; el objetivo
-es 90 o más en todas.
+es 90 o más en todas. Contra producción deja una pausa entre páginas y, si el firewall de Vercel
+responde con un 403, para y lo dice.
 
 Los correos se revisan sin enviar nada a nadie: `email:preview` escribe el HTML y el texto plano de
 cada plantilla en una carpeta local para abrirlos en el navegador, y `email:send-test` manda las 16
