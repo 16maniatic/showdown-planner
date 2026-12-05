@@ -500,7 +500,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | GET | `/users/me/sessions` | Sesiones abiertas |
 | DELETE | `/users/me/sessions`, `/users/me/sessions/:id` | Cierra las demás sesiones o una concreta |
 | PUT | `/users/me/language` | Guarda en la cuenta el idioma de la página (para los correos) |
-| GET | `/users/:username` | Perfil público |
+| GET | `/users/:username` | Perfil público (60/min por IP) |
 
 ### 8.4 Formatos y Pokémon
 
@@ -525,9 +525,9 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | GET | `/teams/featured` | Equipo del día: `{ day, team }` (`team: null` si no hay equipos públicos) |
 | POST | `/teams/shiny-roll` | Tirada shiny con ticket firmado |
 | GET | `/teams/trainer-card` | Mew, Jirachi y Victini de la trainer card, cada uno con su tirada shiny (sin ticket) |
-| POST | `/teams` | Guarda un equipo nuevo |
+| POST | `/teams` | Guarda un equipo nuevo (crear, editar y restaurar comparten un límite de 30/min y 300/h por usuario) |
 | GET | `/teams/:id`, `/teams/:id/versions` | Equipo y sus versiones |
-| POST | `/teams/:id/versions` | Nueva versión |
+| POST | `/teams/:id/versions` | Nueva versión (restaura una anterior; las versiones nunca se borran) |
 | PATCH / DELETE | `/teams/:id` | Edita los metadatos o borra el equipo |
 | POST | `/generator/generate` | Generate Team |
 | GET | `/share/teams/:id`, `/share/teams/:id/image.png` | Metadatos de vista previa e imagen PNG de un equipo público |
@@ -552,7 +552,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 - Sesiones de servidor con token aleatorio de 32 bytes; en la base de datos solo se guarda su SHA-256. Cookies `HttpOnly`, `Secure`, `SameSite=Lax` y con prefijo `__Host-` / `__Secure-`.
 - Comprobación de `Origin` contra CSRF, más `helmet` en la API.
 - **CSP** y cabeceras de seguridad para la web en `vercel.json` (`default-src 'self'`, solo Turnstile como script externo, imágenes de `raw.githubusercontent.com`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin` y HSTS de dos años con `includeSubDomains`, sin `preload`). Las páginas de equipo, la API y el nginx de Docker usan los mismos valores (`backend/src/lib/security-headers.js`; los tests comprueban que coinciden).
-- Rate limiting en Upstash Redis y Cloudflare Turnstile en los formularios públicos.
+- Rate limiting en Upstash Redis (tablas en `Showdown_Planner_Verificacion_Email.md` §7: autenticación, guardado de equipos, búsquedas del foro, perfiles…) y Cloudflare Turnstile en los formularios públicos.
 - Validación con Zod en todas las entradas, y revalidación de equipos en el servidor.
 
 Más detalle en `Showdown_Planner_Verificacion_Email.md`.

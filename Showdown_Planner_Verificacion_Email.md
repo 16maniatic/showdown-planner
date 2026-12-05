@@ -228,6 +228,26 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Desvincular Google / Discord | Códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
 | Vincular Google / Discord por email (`/link-account`) | Códigos 1 / min y 5 / hora (el del callback incluido) · 5 intentos por código · los fallos cuentan en el límite de login | Cuenta · IP |
 
+### 7.1b Resto de la API
+
+Mismo mecanismo (`limiter()` en `backend/src/lib/limits.js`): Redis, `no-store` en el 429 y un evento `RATE_LIMITED` en el registro de seguridad por clave y ventana.
+
+| Acción | Límite | Clave |
+|---|---|---|
+| Guardar equipos: crear, editar y restaurar una versión (`POST /teams`, `PATCH /teams/:id`, `POST /teams/:id/versions`), un solo contador | 30 / min y 300 / hora; responde `TEAM_SAVE_RATE_LIMITED` (*"Estás guardando equipos muy deprisa…"*) | Usuario |
+| Buscar en el foro (`GET /forum/topics?q=`) | 60 / min; sin `q` no cuenta | IP |
+| Perfil público (`GET /users/:username`) | 60 / min | IP |
+| Foro: respuestas · temas · me gusta · reportes · apelaciones | 6 / min · 10 / hora · 60 / min · 20 / hora · 5 / hora | Usuario |
+| Tiradas shiny (Create y Generate Team) | 20 / min y 300 / día | Usuario, o IP sin sesión |
+| Generate Team | 30 / min, y uno a la vez | IP · usuario |
+| Importar equipo | 20 / min y 200 / hora | IP |
+| Catálogo de Pokémon · configuración de formatos · validar equipo | 120 / min cada uno | IP |
+| Imagen de un equipo | 30 / min | IP |
+| Trainer card | 60 / min | IP |
+| Propuestas de sets (colaboradores) | 30 / hora | IP |
+
+Las versiones de un equipo no tienen tope ni se borran: la página de comparar da por hecho que existen todas de la 1 a la última, la página del equipo muestra "versión X de N" y los enlaces con `?version=N` dejarían de funcionar. Solo se crea una versión cuando cambian los Pokémon o sus sets, o al restaurar una, y el límite de guardado frena el abuso.
+
 ### 7.2 Límites de envío de email
 
 | Límite | Valor | Notas |
