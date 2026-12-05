@@ -214,8 +214,9 @@ mismo día mientras lo pide otra vez a la API.
 uno con su router. Toda entrada se valida con Zod, y los errores salen como JSON desde un único
 manejador. La sesión es una cookie `httpOnly` con un token aleatorio del que solo se guarda el hash;
 el login pide además un código por email salvo en un dispositivo de confianza. "Continue with Google
-/ Discord" usa el flujo OAuth 2.0 con `fetch` (sin Passport), con un `state` en cookie, y crea la
-misma sesión; solo vincula una cuenta existente si el proveedor ha verificado su email. Hay límites de
+/ Discord" usa el flujo OAuth 2.0 con `fetch` (sin Passport), con un `state` en cookie y PKCE, y
+crea la misma sesión; solo vincula una cuenta existente si el proveedor ha verificado su email y su
+dueño confirma con un código enviado a esa cuenta. Hay límites de
 peticiones por IP y por usuario, comprobación de origen, Helmet y modo mantenimiento.
 
 **Shared.** Las reglas del juego están en JavaScript puro, sin dependencias: tabla de tipos por

@@ -15,7 +15,8 @@
 | Cambio de email | Enlace a la nueva dirección + aviso a la antigua (sin contraseña: antes, un código a la actual) | 15 min (enlace); 7 días (deshacer) | — (código: 5) |
 | Borrado de cuenta | Código de 6 dígitos | 10 min | 5 por código |
 | Avisos de seguridad | Contraseña cambiada, email cambiado, cuenta borrada, cuenta de Google o Discord vinculada o desvinculada | — | — |
-| Google / Discord | Ningún código (el proveedor ya ha comprobado la identidad); si se vincula a una cuenta que ya existía, un aviso | Elegir username: 10 min | — |
+| Google / Discord | Ningún código para entrar en una cuenta ya vinculada o crear una nueva (el proveedor ya ha comprobado la identidad); si su email verificado ya tiene cuenta, código de 6 dígitos a esa cuenta para vincularla, y al terminar un aviso | Elegir username: 10 min · vinculación pendiente: 15 min (código 10 min) | 5 por código |
+
 | Desvincular Google / Discord (Settings) | Código de 6 dígitos y, al terminar, un aviso | 10 min | 5 por código |
 
 Todos los emails se envían en el **idioma de la cuenta** (`User.preferredLanguage`: inglés, que es el valor por defecto, o español), en texto plano y HTML, desde una dirección del dominio **showdownplanner.com**. El enlace de registro, que sale antes de que exista la cuenta, va en el idioma en el que se rellenó el formulario (`PendingRegistration.language`), y el aviso de "ya tienes cuenta" va en el idioma de la cuenta que ya existe, no en el del formulario. Los 16 correos comparten una única plantilla con los colores de la web (ver [§8 Diseño de los correos](#diseño-de-los-correos)).
@@ -114,19 +115,20 @@ Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y 
 
 Los paneles **Log in** y **Register** tienen los botones **"Continue with Google"** y **"Continue with Discord"** sobre el formulario, separados por un "or". Usan el flujo OAuth 2.0 *authorization code*, implementado con `fetch` y sin librerías (`src/auth/oauth.js`). El login con email y contraseña no cambia.
 
-1. **`GET /api/auth/google` o `/api/auth/discord`**: genera un `state` aleatorio de 32 bytes, lo guarda en la cookie `oauth_state` (HttpOnly, SameSite=Lax, ruta `/api/auth`, 10 min) junto con el "Keep me logged in" del formulario y la página a la que volver (solo rutas del propio sitio, para que no sirva de redirección abierta), y redirige al proveedor. Los scopes son `openid email profile` en Google y `identify email` en Discord.
+1. **`GET /api/auth/google` o `/api/auth/discord`**: genera un `state` aleatorio de 32 bytes y un `code_verifier` PKCE (otros 32 bytes, nuevo en cada intento), los guarda en la cookie `oauth_state` (HttpOnly, SameSite=Lax, ruta `/api/auth`, 10 min) junto con el "Keep me logged in" del formulario y la página a la que volver (solo rutas del propio sitio, para que no sirva de redirección abierta), y redirige al proveedor con el `code_challenge` (SHA-256 del verificador, `code_challenge_method=S256`). Los scopes son `openid email profile` en Google y `identify email` en Discord.
 2. **`GET /api/auth/<proveedor>/callback`**:
    - la cookie se borra siempre, al primer uso;
    - el `state` de la URL tiene que coincidir con el de la cookie (comparación en tiempo constante). Así solo vale en el navegador que pulsó el botón, lo que impide el *login CSRF*;
-   - se cambia el `code` por un token de acceso y se lee el perfil (id, email, si el proveedor lo ha verificado y nombre). El token se usa una sola vez y no se guarda.
+   - sin `code_verifier` en la cookie se falla con el error genérico (`failed`) sin llamar al proveedor;
+   - se cambia el `code` por un token de acceso, enviando el `code_verifier` (si no corresponde al `code_challenge`, el proveedor lo rechaza y se falla con el error genérico), y se lee el perfil (id, email, si el proveedor lo ha verificado y nombre). El token se usa una sola vez y no se guarda.
 3. Según el perfil:
    - **ya hay un `OAuthAccount`** con ese proveedor e id → se inicia sesión con su usuario. Va por el id, así que sigue funcionando aunque el email cambie en el proveedor;
-   - **hay un usuario con el mismo email y el proveedor lo da por verificado** (`email_verified` en Google, `verified` en Discord) → se vincula la cuenta, se envía al email de la cuenta el aviso **"Google/Discord was linked to your Showdown Planner account"** y se inicia sesión. Las cuentas nuevas creadas con Google o Discord no lo reciben;
+   - **hay un usuario con el mismo email y el proveedor lo da por verificado** (`email_verified` en Google, `verified` en Discord), y la cuenta no tiene ya otra cuenta de ese proveedor → **no se vincula todavía**. Se envía al email de la cuenta un **código de 6 dígitos** (`EmailCode` con `purpose` `OAUTH_LINK`, 10 min, 5 intentos, de un solo uso, atado a la cookie por `challengeHash`), los datos del proveedor esperan **15 minutos** (Redis, guardados hasta 1 hora solo para poder decir que caducó) detrás de la cookie `oauth_link` (HttpOnly, SameSite=Lax, ruta `/api/auth/oauth`) y el navegador va a **`/link-account`**: *"You already have an account with this email"*, con el campo del código, **"Resend code"** y **"Cancel, don't link"**. Solo con el código correcto (`POST /api/auth/oauth/link/confirm`) se crea el `OAuthAccount`, se envía el aviso **"Google/Discord was linked to your Showdown Planner account"** y se inicia sesión. Si se cancela (`POST /api/auth/oauth/link/cancel`) o caduca, no se vincula nada. Reenviar (`POST /api/auth/oauth/link/resend`) invalida el código anterior; como mucho 1 por minuto y 5 por hora por cuenta, contando el del callback. Así una cuenta de Google o Discord con el mismo email, o un proveedor que se equivoque al verificarlo, no puede apoderarse de la cuenta. Las cuentas nuevas creadas con Google o Discord no reciben el aviso;
    - **el email no está verificado** → no se vincula ni se crea nada, y se vuelve al login con un aviso;
    - **no hay ningún usuario** → el perfil se guarda **10 minutos** en Upstash Redis detrás de un token aleatorio en la cookie `oauth_signup` (ruta `/api/auth/oauth`), y el navegador va a **`/signup/username`**. Esa página pide el username y la casilla "I'm 14 or older", con las mismas reglas que el registro; el username tampoco puede estar reservado por un registro pendiente. `POST /api/auth/oauth/signup` crea en una transacción el `User` (rol BASIC, **sin contraseña**) y el `OAuthAccount`, y entonces inicia sesión. Como en el registro normal, se rechazan los emails desechables.
-4. **Sin código por email**: el proveedor ya ha comprobado quién es, igual que el enlace de verificación en el registro. La sesión es **la misma que con contraseña** (`startSession`, con o sin "Keep me logged in") y no marca el dispositivo como de confianza.
+4. **Sin código por email** para entrar en una cuenta ya vinculada o crear una nueva: el proveedor ya ha comprobado quién es, igual que el enlace de verificación en el registro. La sesión es **la misma que con contraseña** (`startSession`, con o sin "Keep me logged in") y no marca el dispositivo como de confianza.
 5. **Mismas reglas que el login normal**:
-   - el límite de **10 logins fallidos cada 15 min por IP** es un único contador para la contraseña, los callbacks y el paso del username;
+   - el límite de **10 logins fallidos cada 15 min por IP** es un único contador para la contraseña, los callbacks, el paso del username y los códigos erróneos de `/link-account`;
    - solo pueden entrar las cuentas no borradas, porque no hay baneo de cuenta: una restricción del foro solo deja fuera del foro (Especificación §33), se entre como se entre.
 6. **Errores**: si el usuario cancela en el proveedor, el `state` no cuadra, el proveedor falla, se supera el límite o el email no sirve, el navegador vuelve a `/login?oauth_error=<motivo>` y la página lo explica en palabras. Nunca acaba en una página en blanco ni en un JSON.
 7. **Redirect URI**: `PUBLIC_URL` + `/api/auth/<proveedor>/callback`, o el primer `CLIENT_ORIGIN` si `PUBLIC_URL` está vacía. En local pasa por el proxy de Vite (puerto 5173), de modo que las cookies quedan en el mismo origen que la web.
@@ -135,7 +137,7 @@ Los paneles **Log in** y **Register** tienen los botones **"Continue with Google
 
 El apartado **Connected accounts** de Settings tiene una fila por proveedor con su logo, si está vinculado y, en ese caso, el email de esa cuenta del proveedor. Es el último que nos dio, guardado en `OAuthAccount.email` solo para mostrarlo; nunca sirve para entrar. Lo devuelve `GET /api/auth/oauth/accounts`.
 
-**Vincular** ("Link") sirve con cualquier email, no solo con el de la cuenta. La vinculación automática por email verificado del §3.6 no cambia.
+**Vincular** ("Link") sirve con cualquier email, no solo con el de la cuenta, y no pide código: ya hay sesión iniciada. La vinculación por email verificado al entrar (§3.6) sí pide el código enviado a la cuenta.
 
 - Usa las mismas rutas y redirect URIs que el login: `GET /api/auth/<proveedor>?intent=link`, que solo funciona con la sesión iniciada (sin ella vuelve al login). El `state` de la cookie lleva además el modo y el id del usuario de la sesión.
 - En el callback se comprueba, además del `state`, que el navegador sigue con la sesión de **ese mismo usuario**. Si ha cerrado sesión o ha entrado otra cuenta entretanto, no se vincula nada.
@@ -224,12 +226,13 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Deshacer cambio de email | 20 / 15 min | IP |
 | Borrado de cuenta | 5 fallos / 15 min · códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
 | Desvincular Google / Discord | Códigos 1 / min y 5 / hora · confirmar 10 / 15 min | Usuario |
+| Vincular Google / Discord por email (`/link-account`) | Códigos 1 / min y 5 / hora (el del callback incluido) · 5 intentos por código · los fallos cuentan en el límite de login | Cuenta · IP |
 
 ### 7.2 Límites de envío de email
 
 | Límite | Valor | Notas |
 |---|---|---|
-| Por destinatario | **3 emails / hora** a la misma dirección | No aplica a los códigos pedidos por un usuario ya identificado (login, cambio de contraseña, borrado, desvincular), que tienen sus propios límites por usuario, ni a los avisos de seguridad tras un cambio autenticado o al vincular o desvincular Google/Discord |
+| Por destinatario | **3 emails / hora** a la misma dirección | No aplica a los códigos pedidos por un usuario ya identificado (login, cambio de contraseña, borrado, desvincular, vincular por email), que tienen sus propios límites por usuario, ni a los avisos de seguridad tras un cambio autenticado o al vincular o desvincular Google/Discord |
 | Tope diario propio | `MAIL_DAILY_LIMIT` (380 por defecto), por fecha UTC | Por debajo de la cuota gratuita del proveedor |
 | Reserva para emails críticos | Los emails de registro (prioridad *normal*) se cortan al **75 %** del tope diario | Así siempre queda margen para códigos de login, contraseñas y avisos de seguridad (prioridad *alta*) |
 
@@ -272,6 +275,7 @@ Los asuntos de la tabla son los ingleses; cada plantilla tiene su versión en es
 | Your code to delete your Showdown Planner account | Código de borrado de cuenta (10 min) | Alta |
 | Your code to change your Showdown Planner email | Cuenta sin contraseña: código a la dirección actual antes de cambiar el email (10 min) | Alta |
 | Google / Discord was linked to your Showdown Planner account | Al vincular una cuenta de Google o Discord a una cuenta que ya existía, por email verificado al entrar o desde Settings (no al crear una cuenta nueva con ellos): qué proveedor y cuándo (fecha y hora en UTC), con botón para cambiar la contraseña (o ponerla, vía "olvidé mi contraseña") y la indicación de escribir a contact@showdownplanner.com para desvincularla si no fue el usuario | Alta |
+| Your code to link Google / Discord to your Showdown Planner account | Al entrar con Google o Discord cuyo email verificado ya tiene cuenta: código para confirmar la vinculación en `/link-account` (10 min) | Alta |
 | Your code to unlink Google / Discord from your Showdown Planner account | Código para desvincular ese proveedor desde Settings (10 min) | Alta |
 | Google / Discord was unlinked from your Showdown Planner account | Aviso tras desvincular: qué proveedor y cuándo (UTC), con botón para cambiar la contraseña y la dirección de contacto si no fue el usuario | Alta |
 | Your Showdown Planner account has been deleted | Aviso final de cuenta borrada | Alta |
@@ -324,6 +328,7 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 | `__Secure-login_challenge` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/login | 10 min |
 | `__Secure-oauth_state` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth | 10 min (se borra al volver del proveedor) |
 | `__Secure-oauth_signup` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/oauth | 10 min |
+| `__Secure-oauth_link` | HttpOnly, Secure, SameSite=Lax, Path=/api/auth/oauth | 1 h (la vinculación deja de valer a los 15 min) |
 
 - Sesiones de servidor en PostgreSQL; las caducadas se borran al leerlas y en la limpieza diaria.
 - `lastUsedAt` se actualiza como mucho una vez por hora.
@@ -332,7 +337,7 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 ### 9.4 Otras defensas
 
 - **CSRF**: cookies `SameSite=Lax` y rechazo (403) de las peticiones que modifican datos desde un `Origin` no permitido. En Google/Discord, el `state` atado a la cookie impide el login CSRF.
-- **Google/Discord**: solo se vincula por email si el proveedor lo ha verificado; `next` solo acepta rutas del propio sitio.
+- **Google/Discord**: PKCE (S256) en los dos; solo se vincula por email si el proveedor lo ha verificado **y** el dueño de la cuenta escribe el código que se le envía; `next` solo acepta rutas del propio sitio.
 - **Caché**: todas las respuestas de `/api/auth/*`, y las de cualquier ruta que dependa de la sesión, llevan `Cache-Control: no-store`, también los errores; ninguna puede quedar en una CDN o un proxy.
 - **Cabeceras**: `helmet` en la API; CSP estricta, `X-Frame-Options: DENY`, `nosniff` y `Referrer-Policy` en la web (`vercel.json`).
 - **Validación** con Zod de todos los cuerpos, cuerpo JSON máximo de 20 kB y longitudes máximas en tokens y cookies.
@@ -345,11 +350,11 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 
 La tabla `SecurityEvent` guarda, con la IP, el navegador (máx. 200 caracteres) y unos pocos detalles en JSON:
 
-- **Login**: correcto (con contraseña y código, con dispositivo de confianza, con Google o Discord, cuenta nueva incluida), contraseña errónea con el identificador intentado aunque la cuenta no exista (sin poder guardar una contraseña escrita por error: el nombre de usuario de la cuenta si existe; si no, lo escrito solo si tiene forma de email o de nombre de usuario válido según el registro; si no, enmascarado a sus 2 primeros caracteres y su longitud, como `pi•••(13)`, con `identifierMasked`), código erróneo, bloqueo (Turnstile exigido al llegar a 5 fallos, o código sin intentos) y la primera petición que frena cada límite de peticiones en su ventana (una por clave y ventana, no una por petición). Los fallos de Google o Discord se guardan con su motivo, salvo "Cancelar".
-- **Cuenta**: vinculación (por email o desde Settings) y desvinculación de Google o Discord, cambio y restablecimiento de contraseña, cambio de email y su deshacer, cerrar sesión en los demás dispositivos, revocar los dispositivos de confianza y borrar la cuenta.
+- **Login**: correcto (con contraseña y código, con dispositivo de confianza, con Google o Discord, cuenta nueva incluida), contraseña errónea con el identificador intentado aunque la cuenta no exista (sin poder guardar una contraseña escrita por error: el nombre de usuario de la cuenta si existe; si no, lo escrito solo si es un email válido (una contraseña puede tener forma de nombre de usuario); si no, enmascarado a sus 2 primeros caracteres y su longitud, como `pi•••(13)`, con `identifierMasked`), código erróneo, bloqueo (Turnstile exigido al llegar a 5 fallos, o código sin intentos) y la primera petición que frena cada límite de peticiones en su ventana (una por clave y ventana, no una por petición). Los fallos de Google o Discord se guardan con su motivo, salvo "Cancelar".
+- **Cuenta**: vinculación de Google o Discord por email (pendiente, confirmada con el código, cancelada o caducada, y los códigos erróneos, que cuentan como fallos en los avisos) o desde Settings, y su desvinculación, cambio y restablecimiento de contraseña, cambio de email y su deshacer, cerrar sesión en los demás dispositivos, revocar los dispositivos de confianza y borrar la cuenta.
 - **Equipo**: cambios de rango, cerrar las sesiones de otro usuario, restricciones y su levantamiento, apelaciones, denuncias resueltas, mensajes retirados y temas moderados de otros usuarios, y propuestas de sets decididas, con quién lo hizo, sobre quién y qué.
 
-Nunca guarda contraseñas, códigos, tokens ni cookies: las claves de `metadata` que lo parezcan se descartan a cualquier profundidad. Se escribe después de responder (`inBackground`), así que no ralentiza ni rompe la petición: si falla, solo queda en el log de errores. Solo lo ven los ADMIN (panel → **Security log**, `GET /api/admin/security-events`, comprobado en el servidor), con filtros por tipo, usuario e IP y un aviso cuando una IP acumula 10 fallos de login o de código en la última hora, o una cuenta (o un identificador sin cuenta) 5. La limpieza diaria borra los eventos de más de **90 días**. La política de privacidad lo declara (fila "Registro de seguridad": interés legítimo, art. 6.1.f, 90 días).
+Nunca guarda contraseñas, códigos, tokens ni cookies: las claves de `metadata` que lo parezcan se descartan a cualquier profundidad. Se escribe después de responder (`inBackground`), así que no ralentiza ni rompe la petición: si falla, solo queda en el log de errores. Solo lo ven los ADMIN (panel → **Security log**, `GET /api/admin/security-events`, comprobado en el servidor), con filtros por tipo, usuario e IP y un aviso cuando una IP acumula 10 fallos de login, de código o de código de vinculación en la última hora, o una cuenta (o un identificador sin cuenta) 5. La limpieza diaria borra los eventos de más de **90 días**. La política de privacidad lo declara (fila "Registro de seguridad": interés legítimo, art. 6.1.f, 90 días).
 
 ---
 
