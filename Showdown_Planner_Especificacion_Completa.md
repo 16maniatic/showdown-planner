@@ -551,7 +551,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 - Login en **dos pasos** con código por email, salvo en dispositivos de confianza. Con **Google o Discord** no hay código (el proveedor ya ha comprobado la identidad), pero la sesión y el límite de fallos son los mismos; una cuenta existente solo se vincula si el proveedor ha verificado el email y su dueño escribe el código que se le envía; el `state` en cookie impide el login CSRF y PKCE (S256) protege el canje del `code`.
 - Sesiones de servidor con token aleatorio de 32 bytes; en la base de datos solo se guarda su SHA-256. Cookies `HttpOnly`, `Secure`, `SameSite=Lax` y con prefijo `__Host-` / `__Secure-`.
 - Comprobación de `Origin` contra CSRF, más `helmet` en la API.
-- **CSP** y cabeceras de seguridad para la web en `vercel.json` (`default-src 'self'`, solo Turnstile como script externo, imágenes de `raw.githubusercontent.com`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`).
+- **CSP** y cabeceras de seguridad para la web en `vercel.json` (`default-src 'self'`, solo Turnstile como script externo, imágenes de `raw.githubusercontent.com`, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `nosniff`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin` y HSTS de dos años con `includeSubDomains`, sin `preload`). Las páginas de equipo, la API y el nginx de Docker usan los mismos valores (`backend/src/lib/security-headers.js`; los tests comprueban que coinciden).
 - Rate limiting en Upstash Redis y Cloudflare Turnstile en los formularios públicos.
 - Validación con Zod en todas las entradas, y revalidación de equipos en el servidor.
 
@@ -567,7 +567,7 @@ Más detalle en `Showdown_Planner_Verificacion_Email.md`.
 - **Build**: `prisma generate` (backend) + `vite build` (frontend). Salida: `frontend/dist`.
 - **Función**: `api/index.js` (Node 24), que incluye el cliente Prisma generado, `shared/`, las fuentes, la lista de dominios desechables, el generador, `lib/` y las copias por idioma de la página compilada, `frontend/dist/pages/*/app.html`, para las páginas de equipo (si faltara la de un idioma, la pide una vez a `PUBLIC_URL`). La build guarda `index.html` como `app.html` para que Vercel no lo sirva directamente en `/` y la raíz llegue a la redirección de idioma.
 - **Rewrites**: `/api/(.*)` → `/api`; `/:lang([a-z]{2})/teams/:id(c[a-z0-9]{24})` → `/api`, la función, que recibe la URL original (la página del equipo con su vista previa y las mismas cabeceras de seguridad que el resto; solo para ids de equipo, que son cuid, así que `/es/teams/compare` sigue siendo estática); `/:lang(en|es)` → `/pages/:lang/index.html`, `/:lang(en|es)/:page(…)` (cada página pública) → `/pages/:lang/:page/index.html` y `/:lang(en|es)/(.*)` → `/pages/:lang/app.html` (las copias por idioma y página, §5.13); `/:lang([a-z]{2})` y `/:lang([a-z]{2})/(.*)` → `/app.html` (cualquier otro prefijo: la app muestra su 404); el resto (direcciones sin idioma) → `/api`, que responde con el 302 al idioma del visitante. Un test del frontend comprueba que los idiomas y páginas de esas reglas son los de `shared/locales` y `shared/seoPages.js`.
-- **Cabeceras**: CSP y seguridad en todo lo que no es `/api/`; caché inmutable de un año en `/assets/`.
+- **Cabeceras**: CSP, `Permissions-Policy`, COOP, HSTS y el resto de cabeceras de seguridad en todo lo que no es `/api/` (la API pone las suyas con `helmet`); caché inmutable de un año en `/assets/`.
 - **Cron**: `GET /api/cron/cleanup` todos los días a las 03:00 UTC.
 - **Región**: `fra1` (Fráncfort).
 
