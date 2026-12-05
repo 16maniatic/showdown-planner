@@ -158,7 +158,7 @@ PostgreSQL gestionado con Prisma 7. Identificadores `cuid()` salvo donde se indi
 | `EmailChange` | Cambio de email pendiente de confirmar en la nueva dirección. | N:1 `User` |
 | `EmailChangeUndo` | Enlace "deshacer el cambio" enviado a la dirección antigua (7 días). | N:1 `User` |
 | `RoleChange` | Auditoría de cambios de rango (de, a, quién). | N:1 `User` (objetivo y autor) |
-| `SecurityEvent` | Registro de seguridad: `type`, `userId` (de quién trata, o quién actuó en las acciones del equipo; el afectado va en `metadata.targetUserId`), `ip`, `userAgent` (máx. 200 caracteres) y `metadata` JSON, nunca con contraseñas, códigos, tokens ni cookies. Se guarda 90 días. | N:1 `User` (`onDelete: SetNull`) |
+| `SecurityEvent` | Registro de seguridad: `type`, `userId` (de quién trata, o quién actuó en las acciones del equipo; el afectado va en `metadata.targetUserId`), `ip`, `userAgent` (máx. 200 caracteres) y `metadata` JSON, nunca con contraseñas, códigos, tokens ni cookies (de un login fallido, el username de la cuenta; sin cuenta, lo escrito solo si es un email o un username válido, y si no enmascarado). Se guarda 90 días. | N:1 `User` (`onDelete: SetNull`) |
 
 Enum `Role`: `BASIC`, `PREMIUM`, `CONTRIBUTOR`, `MODERATOR`, `ADMIN`.
 
