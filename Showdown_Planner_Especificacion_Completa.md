@@ -86,7 +86,7 @@ El repositorio también conserva una configuración alternativa con Docker Compo
 
 ```
 Navegador ──HTTPS──► Vercel (showdownplanner.com)
-                      ├─ /en/*, /es/*      → frontend/dist (SPA React: app.html)
+                      ├─ /en/*, /es/*      → frontend/dist (SPA React: una copia de app.html por idioma y página pública)
                       ├─ /:lang/teams/:id  → Vercel Function: la página con la vista previa del equipo
                       ├─ sin idioma (/, /teams/:id, /verify…) → Vercel Function: 302 al idioma del visitante
                       └─ /api/*    → Vercel Function api/index.js → Express (backend/src/app.js)
@@ -321,7 +321,7 @@ En Gen I nunca hay shiny, sea cual sea el rango. Límites de tiradas (compartido
 - **Versiones**: editar Pokémon o sets crea una versión inmutable nueva; los sets guardados no cambian aunque un admin edite después el set recomendado (salvo que el usuario pida actualizarlo).
 - **View Teams**: galería de equipos públicos con búsqueda por texto, filtro por generación y formato, y orden (más nuevos, actualizados, puntuación, nombre); 12 por página.
 - **Página de equipo**: miembros, sets, análisis, exportación y descarga de una **imagen PNG** del equipo (tema claro u oscuro).
-- **Vista previa al compartir**: el enlace de un equipo público (`/en/teams/:id`, `/es/teams/:id`) muestra en Discord, WhatsApp, X y demás redes su nombre, formato, Pokémon, autor y la imagen PNG (Open Graph y Twitter Card). La función de Vercel sirve la página compilada con esas etiquetas ya puestas, a todos los visitantes, con los textos, los nombres de los Pokémon y el `og:url` en el idioma de la dirección. Los equipos privados o inexistentes, el modo mantenimiento y las consultas que fallan o tardan más de 1,5 s reciben el `index.html` genérico sin tocar, así que no se revela si el equipo existe.
+- **Vista previa al compartir**: el enlace de un equipo público (`/en/teams/:id`, `/es/teams/:id`) muestra en Discord, WhatsApp, X y demás redes su nombre, formato, Pokémon, autor y la imagen PNG (Open Graph y Twitter Card). La función de Vercel (o nginx con SSI, en Docker) sirve la copia de la página compilada del idioma de la dirección (`pages/<idioma>/app.html`, con su `<html lang>`) con esas etiquetas ya puestas, a todos los visitantes: título, descripción, nombres de los Pokémon y `og:url` en ese idioma, sin esperar a que cargue la app. Los equipos privados o inexistentes, el modo mantenimiento y las consultas que fallan o tardan más de 1,5 s reciben esa copia sin tocar, con el título y la descripción genéricos en su idioma, así que no se revela si el equipo existe.
 - **Comparador**: dos equipos, o dos versiones del mismo, lado a lado.
 
 ### 5.8 Perfiles y panel de usuario
@@ -362,7 +362,7 @@ Política de privacidad, aviso legal, 404, página de mantenimiento y las págin
 - **Cambiar de idioma**: un enlace discreto en el pie ("English · Español") lleva a la misma página, con su query, en el otro idioma. No hay selector en la barra de navegación.
 - **Cuenta**: cada página con prefijo deja su idioma en la cookie `sp-lang` (un año) y, con sesión iniciada, si `User.preferredLanguage` es otro, lo actualiza (`PUT /api/users/me/language`) para que los correos salgan en ese idioma.
 - **Enlaces que salen del servidor**: los correos enlazan a páginas en el idioma del destinatario (`/es/verify?token=…`); las vueltas de Google y Discord (login, `/signup/username`, `oauth_error`, Connected accounts) van al idioma de la página donde se pulsó el botón (el botón envía `lang`), o al de la cookie, o al de la cuenta.
-- **SEO**: cada página pone en `<head>` su `canonical` en su idioma y `<link rel="alternate" hreflang>` para `en`, `es` y `x-default` (la dirección sin idioma, que redirige según el visitante). No hay sitemap.
+- **SEO**: las páginas públicas (`shared/seoPages.js`: inicio, crear y generar equipo, ver equipos, foro, login, registro, Support y las dos legales) tienen título y meta description propios en cada idioma (`seo` en los archivos de idioma). La build escribe una copia de `app.html` por página e idioma (`frontend/vite-plugins/pageHeads.js`) con todo eso ya en el HTML, sin esperar a que se ejecute la app: `<html lang>`, título, descripción, `canonical` en su idioma, `<link rel="alternate" hreflang>` para `en`, `es` y `x-default` (la dirección sin idioma, que redirige según el visitante) y Open Graph/Twitter Card en su idioma; y una copia por idioma para el resto de páginas, con su `lang` y la vista previa genérica en ese idioma, que es también la base de las páginas de equipo (§5.7, vista previa al compartir). Al navegar, la app mantiene el `canonical`, los `hreflang` y la descripción de cada página. La build genera también `robots.txt` (todo se puede rastrear menos `/api/`, salvo `/api/share/`, las imágenes de los equipos) y `sitemap.xml` con cada página pública en los dos idiomas y sus alternativas; los dos necesitan `VITE_PUBLIC_URL` para las direcciones absolutas.
 - **Textos**: todos los de la interfaz (navegación, páginas, formularios, mensajes, títulos de pestaña, textos alternativos y `aria-label`) están en `shared/locales/<idioma>.json`, organizados por página o sección. Cada idioma es un trozo aparte que solo se descarga si se usa. Los términos competitivos se dejan como los usa la comunidad (set, lead, OU, Tier, switch-in…).
 - **Errores**: el backend responde con códigos (`INVALID_CREDENTIALS`, `WRONG_CODE`…) y parámetros, y el frontend los pone en palabras en el idioma elegido; lo mismo los mensajes de validación y análisis de `shared/`.
 - **Fechas y números** con `Intl` en el idioma elegido.
@@ -435,9 +435,19 @@ Escala: cuerpo de 17 px, etiquetas en mayúsculas de 11 px y titular del hero fl
 
 ### 7.3 Accesibilidad y responsive
 
-Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones desactivadas con `prefers-reduced-motion` y textos alternativos para los iconos.
+Diseño adaptable a móvil, navegación con teclado y foco visible, animaciones desactivadas con `prefers-reduced-motion` y textos alternativos para los iconos. Los títulos van en orden (cada nivel después del anterior) y las animaciones mueven solo `transform` y `opacity` (también el brillo de los esqueletos de carga), que el navegador anima sin repintar.
 
-### 7.4 Correos
+### 7.4 Rendimiento
+
+Objetivo: 90 o más en las cuatro categorías de Lighthouse (Performance, Accessibility, Best Practices y SEO) en modo móvil, en las páginas principales y en los dos idiomas. `npm run lighthouse` (en la raíz del repo, `scripts/lighthouse.js`) lo mide contra producción u otra dirección (`--url`), con la mediana de varias pasadas (`--runs`) o el tema oscuro (`--dark`), y guarda los informes en `.lighthouse/`.
+
+- **Código por páginas**: la landing, la 404 y el mantenimiento van con la app; cada página carga su código al abrirla (`React.lazy` y `Suspense`). GSAP solo lo cargan crear y generar equipo, y cada idioma es un trozo aparte.
+- **HTML por idioma y página**: cada copia de `app.html` precarga (`modulepreload`) el archivo de su idioma, que la app necesita antes de su primer render, y las dos fuentes principales (Geist y Schibsted Grotesk latinas, `preload`). La de cada página pública precarga además el código de esa página y sus estilos (sin esperar a que se ejecute el script principal) y, si enseña sprites al abrirse (inicio, ver equipos, login y registro), abre antes la conexión con el servidor de las imágenes (`preconnect`).
+- **Fuentes**: WOFF2 autoalojadas, un archivo por alfabeto (`unicode-range`), `font-display: swap` y solo los pesos que se usan.
+- **Imágenes de PokéAPI**: con `width` y `height` (sin saltos de la página al cargar) y `loading="lazy"` salvo las que se ven al entrar; no bloquean el primer render.
+- **Caché**: los archivos con hash (`/assets/`) se sirven con `Cache-Control: public, max-age=31536000, immutable`; las páginas, siempre revalidadas.
+
+### 7.5 Correos
 
 Los 16 emails transaccionales se envían en el idioma de la cuenta y comparten una plantilla HTML común con la identidad de la web: fondo Merino, tarjeta blanca de 560 px, cabecera Venice Blue con "Showdown Planner" en texto y detalles en Rock Blue. Está maquetada con tablas y estilos en línea para que se vea bien en Gmail, Outlook y móvil, también en modo oscuro, y siempre se envía con su versión en texto plano. Los códigos aparecen grandes en Geist Mono (con respaldo monoespaciado) junto a su caducidad. Detalle en `Showdown_Planner_Verificacion_Email.md` (§8).
 
@@ -551,8 +561,8 @@ Más detalle en `Showdown_Planner_Verificacion_Email.md`.
 
 - **Instalación**: `npm ci` en `backend/` y `frontend/`.
 - **Build**: `prisma generate` (backend) + `vite build` (frontend). Salida: `frontend/dist`.
-- **Función**: `api/index.js` (Node 24), que incluye el cliente Prisma generado, `shared/`, las fuentes, la lista de dominios desechables, el generador, `lib/` y la página compilada, `frontend/dist/app.html` (si faltara, la pide una vez a `PUBLIC_URL`). La build guarda `index.html` como `app.html` para que Vercel no lo sirva directamente en `/` y la raíz llegue a la redirección de idioma.
-- **Rewrites**: `/api/(.*)` → `/api`; `/:lang([a-z]{2})/teams/:id(c[a-z0-9]{24})` → `/api`, la función, que recibe la URL original (la página del equipo con su vista previa y las mismas cabeceras de seguridad que el resto; solo para ids de equipo, que son cuid, así que `/es/teams/compare` sigue siendo estática); `/:lang([a-z]{2})` y `/:lang([a-z]{2})/(.*)` → `/app.html` (SPA); el resto (direcciones sin idioma) → `/api`, que responde con el 302 al idioma del visitante.
+- **Función**: `api/index.js` (Node 24), que incluye el cliente Prisma generado, `shared/`, las fuentes, la lista de dominios desechables, el generador, `lib/` y las copias por idioma de la página compilada, `frontend/dist/pages/*/app.html`, para las páginas de equipo (si faltara la de un idioma, la pide una vez a `PUBLIC_URL`). La build guarda `index.html` como `app.html` para que Vercel no lo sirva directamente en `/` y la raíz llegue a la redirección de idioma.
+- **Rewrites**: `/api/(.*)` → `/api`; `/:lang([a-z]{2})/teams/:id(c[a-z0-9]{24})` → `/api`, la función, que recibe la URL original (la página del equipo con su vista previa y las mismas cabeceras de seguridad que el resto; solo para ids de equipo, que son cuid, así que `/es/teams/compare` sigue siendo estática); `/:lang(en|es)` → `/pages/:lang/index.html`, `/:lang(en|es)/:page(…)` (cada página pública) → `/pages/:lang/:page/index.html` y `/:lang(en|es)/(.*)` → `/pages/:lang/app.html` (las copias por idioma y página, §5.13); `/:lang([a-z]{2})` y `/:lang([a-z]{2})/(.*)` → `/app.html` (cualquier otro prefijo: la app muestra su 404); el resto (direcciones sin idioma) → `/api`, que responde con el 302 al idioma del visitante. Un test del frontend comprueba que los idiomas y páginas de esas reglas son los de `shared/locales` y `shared/seoPages.js`.
 - **Cabeceras**: CSP y seguridad en todo lo que no es `/api/`; caché inmutable de un año en `/assets/`.
 - **Cron**: `GET /api/cron/cleanup` todos los días a las 03:00 UTC.
 - **Región**: `fra1` (Fráncfort).

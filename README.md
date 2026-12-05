@@ -86,6 +86,10 @@ Los tests del backend usan una base de datos dedicada (`*_test`), que se vacía 
 un buzón de correo en memoria; nunca llaman a Turnstile. Los del frontend cubren componentes,
 páginas y las reglas compartidas.
 
+`npm run lighthouse` pasa Lighthouse en modo móvil por las páginas principales en los dos idiomas y
+resume las puntuaciones de Performance, Accessibility, Best Practices y SEO de cada una; el objetivo
+es 90 o más en todas.
+
 Los correos se revisan sin enviar nada a nadie: `email:preview` escribe el HTML y el texto plano de
 cada plantilla en una carpeta local para abrirlos en el navegador, y `email:send-test` manda las 16
 plantillas, en cada idioma, a Mailpit para verlas en un cliente de correo real. Este último usa su propio transporte
@@ -197,7 +201,10 @@ Navegador ──HTTPS──> Caddy ──> nginx ──/api──> API (Express)
 ```
 
 **Frontend.** Una SPA en React servida como estáticos. Habla con la API por `/api` en el mismo
-origen, así la cookie de sesión es de primera parte. Las páginas se cargan bajo demanda. Las
+origen, así la cookie de sesión es de primera parte. Las páginas se cargan bajo demanda. La build
+escribe una copia del HTML por idioma y por página pública con su idioma, título, descripción,
+`canonical`, `hreflang` y Open Graph ya en el HTML, y la precarga del archivo de textos de su idioma,
+del código de la página y de las fuentes principales; genera también `robots.txt` y `sitemap.xml`. Las
 imágenes de los Pokémon se piden a PokéAPI desde el navegador. La landing guarda el equipo del día
 en `localStorage` (`sp-featured-team`) junto con su día, para mostrarlo al instante si se vuelve el
 mismo día mientras lo pide otra vez a la API.
@@ -270,12 +277,14 @@ Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01
   `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
 - **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
   (SPF y DKIM) para enviar desde una dirección propia.
-- **Idioma en la URL:** las páginas con prefijo (`/en/…`, `/es/…`) salen del sitio estático; el
-  resto de direcciones que no son archivos ni `/api` van a la función, que las redirige al idioma
+- **Idioma en la URL:** las páginas con prefijo (`/en/…`, `/es/…`) salen del sitio estático, cada
+  una con la copia del HTML de su idioma y página; el resto de direcciones que no son archivos ni `/api` van a la función, que las redirige al idioma
   del visitante, así que los enlaces antiguos sin prefijo siguen funcionando.
 - **Vista previa al compartir:** `/en/teams/:id` y `/es/teams/:id` se reescriben hacia la misma
-  función, que sirve la página compilada con las etiquetas Open Graph del equipo público (nombre,
-  formato, Pokémon e imagen PNG) en el idioma de la dirección. Los equipos privados o inexistentes reciben la vista previa genérica.
+  función, que sirve la copia de la página compilada del idioma de la dirección (con su `lang`) con
+  el título, la descripción y las etiquetas Open Graph del equipo público (nombre, formato, Pokémon e
+  imagen PNG) en ese idioma. Los equipos privados o inexistentes reciben la vista previa genérica en
+  ese idioma.
 
 ### Docker Compose (autoalojado)
 
