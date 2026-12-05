@@ -48,8 +48,8 @@ Versiones tomadas de los `package.json` y de los paquetes instalados.
 |---|---|---|
 | Node.js | 24.x (`engines` en el `package.json` raíz) | Runtime |
 | Express | 5.2.1 | API REST |
-| Prisma ORM + @prisma/client | ~7.10.0 | Acceso a datos y migraciones |
-| @prisma/adapter-pg + pg | 7.10.0 / 8.23.1 | Driver de PostgreSQL |
+| Prisma ORM + @prisma/client | ~7.10.1 | Acceso a datos y migraciones |
+| @prisma/adapter-pg + pg | 7.10.1 / 8.23.1 | Driver de PostgreSQL |
 | Zod | 4.x | Validación de entradas |
 | i18next | 27.2.x | Textos de los correos en el idioma de cada cuenta |
 | argon2 | 0.45.1 | Hash de contraseñas (argon2id) |
@@ -445,7 +445,7 @@ Objetivo: 90 o más en las cuatro categorías de Lighthouse (Performance, Access
 - **HTML por idioma y página**: cada copia de `app.html` precarga (`modulepreload`) el archivo de su idioma, que la app necesita antes de su primer render, y las dos fuentes principales (Geist y Schibsted Grotesk latinas, `preload`). La de cada página pública precarga además el código de esa página y sus estilos (sin esperar a que se ejecute el script principal) y, si enseña sprites al abrirse (inicio, ver equipos, login y registro), abre antes la conexión con el servidor de las imágenes (`preconnect`).
 - **Fuentes**: WOFF2 autoalojadas, un archivo por alfabeto (`unicode-range`), `font-display: swap` y solo los pesos que se usan.
 - **Imágenes de PokéAPI**: con `width` y `height` (sin saltos de la página al cargar) y `loading="lazy"` salvo las que se ven al entrar; no bloquean el primer render.
-- **Caché**: los archivos con hash (`/assets/`) se sirven con `Cache-Control: public, max-age=31536000, immutable`; las páginas, siempre revalidadas.
+- **Caché**: los archivos con hash (`/assets/`) se sirven con `Cache-Control: public, max-age=31536000, immutable`; las páginas, siempre revalidadas. La API responde con `Cache-Control: no-store` salvo en lo que es igual para todos: formatos y nombres de Pokémon (`public, max-age=300`), la imagen de un equipo público (`public, max-age=300`) y el equipo del día (`s-maxage` para la CDN de Vercel). Nada que dependa de la sesión puede quedar en una caché compartida, y los errores nunca se cachean.
 - **Entrada de la landing desde `opacity: 0.01`, no desde 0** (`hero-rise` en `Hero.css`): a la vista es el mismo fundido, pero Chrome no tiene en cuenta para el LCP el texto pintado con opacidad 0. Con 0, el título dejaba de contar y el LCP pasaba a ser un sprite del hero, que llega más tarde: en Lighthouse móvil, `/en` bajaba a 74 (LCP 4,5 s), y con 0.01 da 97 en local (LCP 0,9 s). No hay que "corregirlo" a 0; `heroMotion.test.js` falla si alguien lo hace.
 
 ### 7.5 Correos

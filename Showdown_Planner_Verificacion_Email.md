@@ -332,7 +332,8 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 ### 9.4 Otras defensas
 
 - **CSRF**: cookies `SameSite=Lax` y rechazo (403) de las peticiones que modifican datos desde un `Origin` no permitido. En Google/Discord, el `state` atado a la cookie impide el login CSRF.
-- **Google/Discord**: solo se vincula por email si el proveedor lo ha verificado; `next` solo acepta rutas del propio sitio; las respuestas llevan `Cache-Control: no-store`.
+- **Google/Discord**: solo se vincula por email si el proveedor lo ha verificado; `next` solo acepta rutas del propio sitio.
+- **Caché**: todas las respuestas de `/api/auth/*`, y las de cualquier ruta que dependa de la sesión, llevan `Cache-Control: no-store`, también los errores; ninguna puede quedar en una CDN o un proxy.
 - **Cabeceras**: `helmet` en la API; CSP estricta, `X-Frame-Options: DENY`, `nosniff` y `Referrer-Policy` en la web (`vercel.json`).
 - **Validación** con Zod de todos los cuerpos, cuerpo JSON máximo de 20 kB y longitudes máximas en tokens y cookies.
 - **Condiciones de carrera**: consumo de enlaces y códigos en transacciones o `UPDATE`/`DELETE` condicionados; intentos contados de forma atómica.

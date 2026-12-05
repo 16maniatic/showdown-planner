@@ -260,7 +260,10 @@ de primera parte. La base de datos es PostgreSQL en Neon y los contadores de rat
 van a Redis (Upstash), porque en serverless cada instancia tiene su propia memoria. El equipo del
 día también: `GET /api/teams/featured` responde `{ day, team }` con el equipo guardado para ese día
 en la tabla `DailyTeam`, guarda una copia en Redis hasta la próxima 01:00 de Madrid y la CDN de
-Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01:00.
+Vercel cachea la respuesta 5 minutos (`s-maxage=300`), nunca más allá de la 01:00. Es una de las
+pocas respuestas de la API que se pueden cachear: las demás salen con `Cache-Control: no-store`, y
+solo dicen `public` las que son iguales para todos (formatos, nombres de Pokémon, el equipo del día y
+la imagen de un equipo público). Los errores nunca se cachean.
 
 - **Neon** da dos conexiones: la *pooled*, que usa la aplicación, y la *directa*, que usa la CLI de
   Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
