@@ -521,7 +521,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 |---|---|---|
 | GET | `/teams/mine` | Equipos del usuario |
 | GET | `/teams/mine/insights` | Estadísticas avanzadas (CONTRIBUTOR+) |
-| GET | `/teams/public`, `/teams/public/formats` | Galería pública y formatos con equipos |
+| GET | `/teams/public`, `/teams/public/formats` | Galería pública (120/min por IP) y formatos con equipos |
 | GET | `/teams/featured` | Equipo del día: `{ day, team }` (`team: null` si no hay equipos públicos) |
 | POST | `/teams/shiny-roll` | Tirada shiny con ticket firmado |
 | GET | `/teams/trainer-card` | Mew, Jirachi y Victini de la trainer card, cada uno con su tirada shiny (sin ticket) |
@@ -547,7 +547,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 
 ## 9. Seguridad (resumen)
 
-- Contraseñas con **argon2id** (parámetros OWASP); comparación en tiempo constante.
+- Contraseñas con **argon2id** (parámetros OWASP), recalculadas al iniciar sesión si cambian los parámetros; comparación en tiempo constante.
 - Login en **dos pasos** con código por email, salvo en dispositivos de confianza. Con **Google o Discord** no hay código (el proveedor ya ha comprobado la identidad), pero la sesión y el límite de fallos son los mismos; una cuenta existente solo se vincula si el proveedor ha verificado el email y su dueño escribe el código que se le envía; el `state` en cookie impide el login CSRF y PKCE (S256) protege el canje del `code`.
 - Sesiones de servidor con token aleatorio de 32 bytes; en la base de datos solo se guarda su SHA-256. Cookies `HttpOnly`, `Secure`, `SameSite=Lax` y con prefijo `__Host-` / `__Secure-`.
 - Comprobación de `Origin` contra CSRF, más `helmet` en la API.
@@ -597,7 +597,7 @@ Solo nombres; los valores nunca se publican.
 | `PUBLIC_URL` | Recomendable | Base de los enlaces de los emails, de las vistas previas y de las redirect URI de Google y Discord (vacía: el primer `CLIENT_ORIGIN`) |
 | `TRUST_PROXY` | Sí | Número de proxies delante (en Vercel, 1) para la IP real |
 | `CODE_SECRET` | Sí (32+ caracteres) | Clave HMAC de los códigos por email y de los tickets shiny |
-| `CRON_SECRET` | Sí en Vercel | Secreto de Vercel Cron para `/api/cron/cleanup` |
+| `CRON_SECRET` | Sí en Vercel | Secreto de Vercel Cron para `/api/cron/cleanup`; en producción, 32 caracteres o más (si no, la API no arranca) |
 | `REDIS_URL` | Sí en Vercel | Upstash Redis para rate limits y contadores |
 | `SMTP_URL` | Sí | SMTP principal (Brevo) |
 | `SMTP_URL_FALLBACK` | Opcional | SMTP de respaldo |

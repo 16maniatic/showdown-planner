@@ -271,7 +271,8 @@ la imagen de un equipo público). Los errores nunca se cachean.
   Prisma para las migraciones. Las migraciones y la carga de datos se lanzan aparte, antes de
   desplegar código que traiga migraciones nuevas (las que solo añaden columnas con valor por
   defecto, antes del push).
-- **Limpieza:** Vercel Cron llama una vez al día a `GET /api/cron/cleanup` con un secreto propio.
+- **Limpieza:** Vercel Cron llama una vez al día a `GET /api/cron/cleanup` con un secreto propio
+  (en producción, de 32 caracteres o más; si es más corto, la API no arranca).
 - **IP real:** Vercel reescribe `X-Forwarded-For` con la IP del visitante, que es la que usan los
   límites de peticiones.
 - **Variables de entorno** (solo nombres; los valores se configuran en Vercel y nunca se versionan):

@@ -9,7 +9,7 @@
 | Flujo | Qué recibe el usuario por email | Validez | Intentos |
 |---|---|---|---|
 | Registro | Enlace de verificación | 15 min (el registro pendiente se guarda 24 h para poder reenviarlo) | 5 contraseñas erróneas al confirmar |
-| Inicio de sesión | Código de 6 dígitos | 10 min | 5 por código |
+| Inicio de sesión | Código de 6 dígitos | 10 min | 5 por código, 10 por inicio de sesión aunque se reenvíe |
 | Olvidé mi contraseña | Enlace de restablecimiento | 15 min, un solo uso | — |
 | Cambio de contraseña (con sesión) | Código de 6 dígitos | 10 min | 5 por código |
 | Cambio de email | Enlace a la nueva dirección + aviso a la antigua (sin contraseña: antes, un código a la actual) | 15 min (enlace); 7 días (deshacer) | — (código: 5) |
@@ -83,7 +83,7 @@ Cada inicio de sesión desde un navegador que no es de confianza necesita **cont
 |---|---|
 | Formato | **6 dígitos** (`000000`–`999999`), generados con `crypto.randomInt` |
 | Validez | **10 minutos** |
-| Intentos | **5 por código**; al quinto fallo el código se borra y hay que volver a iniciar sesión |
+| Intentos | **5 por código** y **10 por inicio de sesión** (contados también a través de los reenvíos, en Redis durante 1 h); al agotar cualquiera de los dos, el código se borra y hay que volver a escribir la contraseña. *"Te quedan N intentos"* muestra el menor de los dos |
 | Almacenamiento | Nunca en claro: `HMAC-SHA256(CODE_SECRET, id + ":" + código)`. El id de la fila entra en el HMAC, así que un hash copiado a otra fila no sirve |
 | Comparación | En tiempo constante (`timingSafeEqual`) |
 | Vigencia | Solo vale el código más reciente; pedir otro invalida el anterior |
@@ -98,11 +98,12 @@ Al escribirlo se ignoran los espacios (vale "123 456" pegado del email).
 - Si es correcto, se borra el código (comprobando también el hash, para que un código sustituido por un reenvío no valga) y se inicia sesión.
 - Opciones:
   - **`remember`** (sesión larga): 30 días con cookie persistente; sin ella, cookie de sesión del navegador y caducidad en el servidor a las 24 h.
+  - Si ese navegador ya tenía una sesión (de otra cuenta o de la misma), se borra al iniciar la nueva, en cualquier forma de entrar (contraseña, Google/Discord, verificación del registro).
   - **`rememberDevice`**: el navegador pasa a ser de confianza durante 30 días.
 
 ### 3.4 Reenviar el código (`POST /api/auth/login/resend-code`)
 
-Mantiene el mismo *challenge*, genera un código nuevo, reinicia los intentos y los 10 minutos.
+Mantiene el mismo *challenge*, genera un código nuevo con sus propios 5 intentos y reinicia los 10 minutos. No da intentos nuevos al inicio de sesión: los 10 en total siguen contando.
 
 ### 3.5 Dispositivos de confianza
 
@@ -211,7 +212,7 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Login fallido (contraseña, callbacks de Google/Discord, también al vincular, y elección de username, un solo contador) | 10 / 15 min (solo cuentan los fallos) | IP |
 | Login: Turnstile obligatorio | Desde 5 fallos / 15 min | Identificador escrito |
 | Códigos de login enviados | 5 / 15 min | Cuenta |
-| Comprobar código de login | 10 / 15 min (además de 5 por código) | IP |
+| Comprobar código de login | 10 / 15 min (además de 5 por código y 10 por inicio de sesión) | IP |
 | Reenviar código de login | 1 / min y 5 / hora | Usuario |
 | Registro | 5 / hora | IP |
 | Verificar registro (preview + verify) | 20 / 15 min | IP |
@@ -237,6 +238,7 @@ Mismo mecanismo (`limiter()` en `backend/src/lib/limits.js`): Redis, `no-store` 
 | Guardar equipos: crear, editar y restaurar una versión (`POST /teams`, `PATCH /teams/:id`, `POST /teams/:id/versions`), un solo contador | 30 / min y 300 / hora; responde `TEAM_SAVE_RATE_LIMITED` (*"Estás guardando equipos muy deprisa…"*) | Usuario |
 | Buscar en el foro (`GET /forum/topics?q=`) | 60 / min; sin `q` no cuenta | IP |
 | Perfil público (`GET /users/:username`) | 60 / min | IP |
+| Galería pública (`GET /teams/public`) | 120 / min; el equipo del día (`/teams/featured`) no tiene límite porque lo sirve la CDN | IP |
 | Foro: respuestas · temas · me gusta · reportes · apelaciones | 6 / min · 10 / hora · 60 / min · 20 / hora · 5 / hora | Usuario |
 | Tiradas shiny (Create y Generate Team) | 20 / min y 300 / día | Usuario, o IP sin sesión |
 | Generate Team | 30 / min, y uno a la vez | IP · usuario |
@@ -327,6 +329,7 @@ Los correos se pueden revisar sin enviárselos a nadie: un script genera los HTM
 
 - **argon2id** con los parámetros recomendados por OWASP (19 MiB de memoria, 2 iteraciones, paralelismo 1), en formato PHC con sal incluida.
 - Hash ficticio cuando la cuenta no existe, para igualar tiempos.
+- Tras una contraseña correcta, si el hash se hizo con parámetros más bajos que los actuales (`argon2.needsRehash`), se vuelve a calcular en segundo plano; así se pueden subir los parámetros sin forzar a nadie a cambiar la contraseña.
 - El hash se calcula también cuando el registro es con un email existente, para que el tiempo de respuesta no lo delate.
 
 ### 9.2 Tokens y códigos
