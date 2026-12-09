@@ -158,7 +158,7 @@ El apartado **Connected accounts** de Settings tiene una fila por proveedor con 
 
 **Cuentas sin contraseña.** Las creadas con Google o Discord no tienen contraseña (`passwordHash` nulo):
 
-- si se intenta el login normal con ellas, la respuesta lo dice claramente: *"This account signs in with Google. Use the "Continue with Google" button, or set a password with "Forgot your password?"."*. Esto revela que el email tiene cuenta, a diferencia del error genérico, pero se responde después de la pasada completa de argon2 y cuenta como fallo para los límites;
+- si se intenta el login normal con ellas, la respuesta es **exactamente la de un usuario o contraseña incorrectos** (401 `INVALID_CREDENTIALS`, mismo contador de fallos y Turnstile, argon2 sobre el hash ficticio como cuando no hay cuenta), así que no revela qué cuentas son de Google o Discord. Solo el registro de seguridad lo distingue (`LOGIN_FAILED` con `reason: OAUTH_ONLY`). Para orientar al dueño, el formulario de login muestra a todo el mundo un aviso fijo: *"Signed up with Google or Discord? Use those buttons above, or set a password with "Forgot your password?"."*;
 - "Olvidé mi contraseña" y el cambio de contraseña desde Settings sirven también para ponerla por primera vez (§4);
 - el cambio de email y el borrado de cuenta piden un código por email en lugar de la contraseña (§5, §6).
 
@@ -287,7 +287,7 @@ Los asuntos de la tabla son los ingleses; cada plantilla tiene su versión en es
 | Confirm your Showdown Planner account | Enlace de registro (15 min) | Normal |
 | You already have a Showdown Planner account | Registro con un email que ya tiene cuenta; botón a "olvidé mi contraseña" | Normal |
 | Your Showdown Planner login code | Código de inicio de sesión (10 min) y el navegador que lo pidió | Alta |
-| Reset your Showdown Planner password | Enlace de restablecimiento (15 min, un solo uso) | Alta |
+| Reset your Showdown Planner password | Enlace de restablecimiento (15 min, un solo uso). En una cuenta sin contraseña añade que entra con Google/Discord y que no necesita contraseña para seguir usándola | Alta |
 | Your code to change your Showdown Planner password | Código de cambio de contraseña (10 min) | Alta |
 | Your Showdown Planner password has changed | Aviso, con botón para restablecerla si no fue el usuario | Alta |
 | Confirm your new Showdown Planner email | A la nueva dirección: enlace de confirmación (15 min, un solo uso) | Alta |

@@ -477,7 +477,7 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | POST | `/auth/verify/preview` | Datos del registro pendiente del enlace |
 | POST | `/auth/verify` | Confirma el registro con la contraseña y crea la cuenta |
 | POST | `/auth/resend-verification` | Reenvía el enlace (con Turnstile). Responde igual exista o no el email, y solo escribe a un registro pendiente |
-| POST | `/auth/login` | Primer paso: identificador y contraseña |
+| POST | `/auth/login` | Primer paso: identificador y contraseña. Una cuenta solo de Google o Discord recibe el mismo error genérico que una contraseña incorrecta |
 | POST | `/auth/login/verify-code` | Segundo paso: código de 6 dígitos |
 | POST | `/auth/login/resend-code` | Reenvía el código de login |
 | GET | `/auth/google`, `/auth/discord` | "Continue with Google / Discord": guarda el `state` y el `code_verifier` PKCE en una cookie y redirige al proveedor con el `code_challenge` (S256). Con `?intent=link` y la sesión iniciada, vincula esa cuenta al usuario desde Settings |
