@@ -82,6 +82,11 @@ El proyecto se desarrolla con Node.js 24 y Docker, que levanta PostgreSQL y Mail
 correo de pruebas). Cada parte usa ficheros de variables de entorno propios que no se versionan. La
 base de datos se crea con las migraciones de Prisma y se llena con scripts de importación (ver [Datos](#datos)).
 
+Antes de cada commit, un *hook* de git versionado (`scripts/git-hooks/pre-commit`, que se activa con
+`npm run hooks:install`) pasa [gitleaks](https://github.com/gitleaks/gitleaks) por los cambios y para
+el commit si encuentra una clave o un token; si gitleaks no está instalado, también lo para y explica
+cómo instalarlo. Los valores inventados de los tests están permitidos uno a uno en `.gitleaks.toml`.
+
 Los tests del backend usan una base de datos dedicada (`*_test`), que se vacía en cada ejecución, y
 un buzón de correo en memoria; nunca llaman a Turnstile. Los del frontend cubren componentes,
 páginas y las reglas compartidas.
@@ -169,6 +174,7 @@ Resumen de la organización del código (privado):
 │       ├── components/     componentes compartidos
 │       ├── lib/            cliente de la API y utilidades
 │       └── styles/         tokens y estilos globales
+├── scripts/git-hooks/      pre-commit: gitleaks antes de cada commit (npm run hooks:install)
 ├── shared/                 reglas del juego comunes a frontend y backend
 │   ├── rules/              validación de equipos y sets, banlists, cláusulas, validadores especiales
 │   ├── analysis.js         análisis y Team Score

@@ -134,6 +134,8 @@ Vercel Cron (03:00 UTC) ──► GET /api/cron/cleanup (con secreto)
 │       ├── panel/            # Panel de usuario, moderación y administración
 │       ├── components/ hooks/ lib/ animations/
 │       └── styles/           # tokens.css, fonts.css, global.css, motion.css
+├── scripts/                  # Lighthouse, sincronizar la documentación pública, gitleaks antes de cada commit (git-hooks/, check-secrets.js; `npm run hooks:install`)
+├── .gitleaks.toml            # Reglas de gitleaks por defecto, con las excepciones de valores de test una a una
 └── shared/                   # Reglas, análisis, generador y formato Showdown (front + back)
     └── locales/              # Un archivo de textos por idioma (en.json, es.json): web y correos
 ```
