@@ -356,7 +356,7 @@ Los usuarios CONTRIBUTOR proponen sets nuevos o cambios a los existentes con una
 
 ### 5.12 Otras páginas
 
-Política de privacidad, aviso legal, 404, página de mantenimiento y las páginas de los flujos de email (`/verify`, `/reset-password`, `/confirm-email`, `/undo-email`). Las páginas legales están en los dos idiomas, con una nota en ambas de que, si hay diferencias, prevalece la versión en español.
+Política de privacidad, aviso legal, 404, página de mantenimiento y las páginas de los flujos de email (`/verify`, `/reset-password`, `/confirm-email`, `/undo-email`). Las páginas legales están en los dos idiomas, con una nota en ambas de que, si hay diferencias, prevalece la versión en español. Los datos del titular salen de `frontend/src/pages/legal/owner.js`: el nombre y el email siempre, y el NIF/DNI y la dirección solo si están rellenos (si están vacíos, no aparece la línea). La tabla de cookies y almacenamiento del navegador de la política de privacidad (`frontend/src/pages/legal/storage.js`) se comprueba con un test contra el código, en los dos sentidos: cada clave de `localStorage`, `sessionStorage` o cookie que se usa tiene que estar en la tabla, y la tabla no puede listar nada que ya no se use.
 
 ### 5.13 Idiomas
 
