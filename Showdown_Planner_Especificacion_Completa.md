@@ -39,7 +39,7 @@ Versiones tomadas de los `package.json` y de los paquetes instalados.
 | @vitejs/plugin-react | 5.x | JSX / Fast Refresh |
 | GSAP + @gsap/react | 3.15.1 / 2.1.2 | Animaciones (respetan `prefers-reduced-motion`) |
 | i18next + react-i18next | 27.2.x / 18.0.x | Idiomas de la interfaz (inglés y español), con carga diferida de cada idioma |
-| Vitest + Testing Library + jsdom | 3.2.x / 16.3.0 / 26.1.0 | Tests |
+| Vitest + Testing Library + jsdom | 5.1.x / 16.3.0 / 26.1.0 | Tests |
 | CSS propio con tokens (sin framework CSS) | — | Estilos, tema claro y oscuro |
 
 ### Backend (`backend/`)
