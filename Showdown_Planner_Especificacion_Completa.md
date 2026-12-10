@@ -485,6 +485,8 @@ Base: `https://showdownplanner.com/api`. JSON, cuerpo máximo de 20 kB y autenti
 | POST | `/auth/resend-verification` | Reenvía el enlace (con Turnstile). Responde igual exista o no el email, y solo escribe a un registro pendiente |
 | POST | `/auth/login` | Primer paso: identificador y contraseña. Una cuenta solo de Google o Discord recibe el mismo error genérico que una contraseña incorrecta |
 | POST | `/auth/login/verify-code` | Segundo paso: código de 6 dígitos |
+| POST | `/auth/login/verify-totp` | Segundo paso de una cuenta con verificación en dos pasos: código de la app (`{ code, rememberDevice }`). Un mismo código entra una sola vez; 5 intentos por challenge, 10 por IP y 10 fallos por cuenta cada 15 min |
+| POST | `/auth/login/verify-recovery` | O un código de recuperación, que se gasta: responde `remaining` y avisa por email |
 | POST | `/auth/login/resend-code` | Reenvía el código de login |
 | GET | `/auth/google`, `/auth/discord` | "Continue with Google / Discord": guarda el `state` y el `code_verifier` PKCE en una cookie y redirige al proveedor con el `code_challenge` (S256). Con `?intent=link` y la sesión iniciada, vincula esa cuenta al usuario desde Settings |
 | GET | `/auth/google/callback`, `/auth/discord/callback` | Vuelta del proveedor: canjea el `code` con el `code_verifier` e inicia sesión, lleva a `/link-account` si el email verificado ya tiene cuenta (código a esa cuenta) o lleva a elegir username; los errores vuelven a `/login?oauth_error=` |

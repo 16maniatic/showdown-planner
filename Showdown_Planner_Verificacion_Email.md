@@ -75,6 +75,7 @@ Cada inicio de sesión desde un navegador que no es de confianza necesita **cont
 - **Turnstile tras fallos**: después de **5 fallos en 15 minutos** sobre el mismo identificador (desde cualquier IP), el login exige además Turnstile. **No se bloquea la cuenta**, para que su dueño pueda seguir entrando, pero un bot repartido entre muchas IPs se frena. El contador va por identificador tal y como se escribe, exista o no la cuenta, para no revelar cuáles existen.
 - Si la contraseña es correcta:
   - **dispositivo de confianza** → sesión iniciada directamente;
+  - **cuenta con verificación en dos pasos** → no se envía email: se pide el código de la app (§3.8) y se responde `totp_required`;
   - si no → se genera un código, se envía por email y se responde `code_required` con el email enmascarado (`a***@dominio.com`).
 
 ### 3.2 El código
@@ -162,6 +163,18 @@ El apartado **Connected accounts** de Settings tiene una fila por proveedor con 
 - "Olvidé mi contraseña" y el cambio de contraseña desde Settings sirven también para ponerla por primera vez (§4);
 - el cambio de email y el borrado de cuenta piden un código por email en lugar de la contraseña (§5, §6).
 
+### 3.8 Verificación en dos pasos (app de autenticación)
+
+En desarrollo: el login ya la exige a las cuentas que la tienen activa; activarla desde Settings, Google/Discord y la recuperación sin códigos llegan en los bloques siguientes. Es opcional: TOTP (RFC 6238: 6 dígitos, pasos de 30 s, se acepta el paso anterior y el siguiente) con una app de autenticación, más **10 códigos de recuperación** de un solo uso (`xxxx-xxxx-xx`).
+
+- **Primer paso** (`POST /api/auth/login`): con la contraseña correcta y sin un dispositivo de confianza **de esa cuenta**, se crea un `TwoFactorChallenge` (`method: PASSWORD`, el "Remember me" del formulario, 10 minutos) atado a la cookie `login_challenge` (la misma del código por email, guardada como SHA-256) y se responde `{ status: 'totp_required' }`. **No se envía ningún email**: con la 2FA activa, el código por email no sustituye a la app. Si falta `TOTP_ENCRYPTION_KEY`, la respuesta es **503 `TWO_FACTOR_UNAVAILABLE`**, nunca el código por email (sería rebajar la seguridad). Un dispositivo de confianza sigue saltándose el paso durante 30 días.
+- **Código de la app** (`POST /api/auth/login/verify-totp`, `{ code, rememberDevice }`): se descifra el secreto (AES-256-GCM, §9.2) y se comprueba la ventana sin los pasos ya usados. El paso aceptado se guarda en `User.totpLastStep` con un `UPDATE` atómico que solo tiene éxito si es posterior al último (`totpLastStep IS NULL OR totpLastStep < paso`): **un mismo código entra una sola vez**, aunque llegue dos veces a la vez o en otro challenge.
+- **Código de recuperación** (`POST /api/auth/login/verify-recovery`, `{ code, rememberDevice }`): se aceptan mayúsculas o minúsculas, espacios y guiones. Se calcula su HMAC y se **borra** (`deleteMany` por `userId` y hash): solo es un acierto si borra exactamente uno, así que dos peticiones con el mismo código no entran las dos. La respuesta incluye `remaining` (los que quedan), se envía el aviso **"A recovery code was used on your Showdown Planner account"** con el navegador, la hora (UTC) y cuántos quedan, y se registra `RECOVERY_CODE_USED` (`metadata.remaining`). La web lo muestra antes de seguir: *"You have N recovery codes left."*, y con 2 o menos sugiere generar otros en Settings.
+- En los dos casos, al acertar se borra el challenge (en la misma transacción que gasta el código o el paso), se inicia sesión con el "Remember me" del primer paso, el navegador pasa a ser de confianza si se pidió (`rememberDevice`) y se registra `LOGIN_SUCCEEDED` con `secondStep: 'totp'` o `'recovery_code'`.
+- **Fallos**: cada intento (de la app o de recuperación, juntos) consume uno de los **5 del challenge** en un `UPDATE` atómico, antes de comprobar el código. Un código mal formado (no son 6 dígitos, o no puede ser de recuperación) da 400 en el campo sin gastar intento. Un fallo responde 401 `TWO_FACTOR_CODE_WRONG` con `attemptsLeft` y registra `TWO_FACTOR_CODE_FAILED` (`method: totp | recovery`, `attemptsLeft`), que cuenta en los avisos del registro de seguridad. Al quinto, el challenge se borra, se registra `LOGIN_LOCKED` (`reason: TWO_FACTOR_ATTEMPTS`) y se responde 400 `TWO_FACTOR_ATTEMPTS`: hay que volver a escribir la contraseña. Un challenge caducado, inventado o de la otra clase (el del código por email) da 400 `TWO_FACTOR_EXPIRED`, y lo mismo si la 2FA se desactivó mientras tanto.
+- **Límites**: además de los 5 por challenge, el límite por IP de los códigos de login (10 / 15 min, compartido con `verify-code`) y **10 fallos / 15 min por cuenta**, sumando todos sus challenges y las dos clases de código (429 `TWO_FACTOR_RATE_LIMITED`, que frena incluso el código correcto hasta que pasa la ventana). Sin este último, quien sepa la contraseña podría abrir challenges sin fin, porque ninguno envía un email que lo frene.
+- **Lo que nunca se guarda**: ni el secreto ni los códigos van a los metadatos del registro (sus claves nunca contienen `code`) ni a los logs, que además enmascaran cualquier `xxxx-xxxx-xx`.
+
 ---
 
 ## 4. Contraseñas
@@ -213,6 +226,7 @@ Los contadores viven en **Upstash Redis** (vía `REDIS_URL`), compartidos por to
 | Login: Turnstile obligatorio | Desde 5 fallos / 15 min | Identificador escrito |
 | Códigos de login enviados | 5 / 15 min | Cuenta |
 | Comprobar código de login | 10 / 15 min (además de 5 por código y 10 por inicio de sesión) | IP |
+| Verificación en dos pasos: código de la app o de recuperación | 10 / 15 min por IP (el mismo contador que el código de login) · 5 por challenge · 10 fallos / 15 min por cuenta, sumando challenges (solo cuentan los fallos) | IP · Cuenta |
 | Reenviar código de login | 1 / min y 5 / hora | Usuario |
 | Registro | 5 / hora | IP |
 | Verificar registro (preview + verify) | 20 / 15 min | IP |
@@ -301,6 +315,7 @@ Los asuntos de la tabla son los ingleses; cada plantilla tiene su versión en es
 | Your code to unlink Google / Discord from your Showdown Planner account | Código para desvincular ese proveedor desde Settings (10 min) | Alta |
 | Google / Discord was unlinked from your Showdown Planner account | Aviso tras desvincular: qué proveedor y cuándo (UTC), con botón para cambiar la contraseña y la dirección de contacto si no fue el usuario | Alta |
 | Your Showdown Planner account has been deleted | Aviso final de cuenta borrada | Alta |
+| A recovery code was used on your Showdown Planner account | Tras entrar con un código de recuperación de la verificación en dos pasos: navegador, fecha y hora (UTC) y cuántos códigos quedan (sin el código), con botón para cambiar la contraseña si no fue el usuario | Alta |
 
 ### Diseño de los correos
 
@@ -373,11 +388,11 @@ Si se filtrara la base de datos, no daría sesiones ni enlaces válidos. Cambiar
 
 La tabla `SecurityEvent` guarda, con la IP, el navegador (máx. 200 caracteres) y unos pocos detalles en JSON:
 
-- **Login**: correcto (con contraseña y código, con dispositivo de confianza, con Google o Discord, cuenta nueva incluida), contraseña errónea con el identificador intentado aunque la cuenta no exista (sin poder guardar una contraseña escrita por error: el nombre de usuario de la cuenta si existe; si no, lo escrito solo si es un email válido (una contraseña puede tener forma de nombre de usuario); si no, enmascarado a sus 2 primeros caracteres y su longitud, como `pi•••(13)`, con `identifierMasked`), código erróneo, bloqueo (Turnstile exigido al llegar a 5 fallos, o código sin intentos) y la primera petición que frena cada límite de peticiones en su ventana (una por clave y ventana, no una por petición). Los fallos de Google o Discord se guardan con su motivo, salvo "Cancelar".
+- **Login**: correcto (con contraseña y código, con dispositivo de confianza, con Google o Discord, cuenta nueva incluida), contraseña errónea con el identificador intentado aunque la cuenta no exista (sin poder guardar una contraseña escrita por error: el nombre de usuario de la cuenta si existe; si no, lo escrito solo si es un email válido (una contraseña puede tener forma de nombre de usuario); si no, enmascarado a sus 2 primeros caracteres y su longitud, como `pi•••(13)`, con `identifierMasked`), código erróneo (del email, o de la app o de recuperación en la verificación en dos pasos, `TWO_FACTOR_CODE_FAILED`, que cuenta como fallo en los avisos), código de recuperación usado (`RECOVERY_CODE_USED`, con los que quedan), bloqueo (Turnstile exigido al llegar a 5 fallos, o código o challenge sin intentos) y la primera petición que frena cada límite de peticiones en su ventana (una por clave y ventana, no una por petición). Los fallos de Google o Discord se guardan con su motivo, salvo "Cancelar".
 - **Cuenta**: vinculación de Google o Discord por email (pendiente, confirmada con el código, cancelada o caducada, y los códigos erróneos, que cuentan como fallos en los avisos) o desde Settings, y su desvinculación, cambio y restablecimiento de contraseña, cambio de email y su deshacer, cerrar sesión en los demás dispositivos, revocar los dispositivos de confianza y borrar la cuenta.
 - **Equipo**: cambios de rango, cerrar las sesiones de otro usuario, restricciones y su levantamiento, apelaciones, denuncias resueltas, mensajes retirados y temas moderados de otros usuarios, y propuestas de sets decididas, con quién lo hizo, sobre quién y qué.
 
-Nunca guarda contraseñas, códigos, tokens ni cookies: las claves de `metadata` que lo parezcan se descartan a cualquier profundidad. Se escribe después de responder (`inBackground`), así que no ralentiza ni rompe la petición: si falla, solo queda en el log de errores. Solo lo ven los ADMIN (panel → **Security log**, `GET /api/admin/security-events`, comprobado en el servidor), con filtros por tipo, usuario e IP y un aviso cuando una IP acumula 10 fallos de login, de código o de código de vinculación en la última hora, o una cuenta (o un identificador sin cuenta) 5. La limpieza diaria borra los eventos de más de **90 días**. La política de privacidad lo declara (fila "Registro de seguridad": interés legítimo, art. 6.1.f, 90 días).
+Nunca guarda contraseñas, códigos, tokens ni cookies: las claves de `metadata` que lo parezcan se descartan a cualquier profundidad. Se escribe después de responder (`inBackground`), así que no ralentiza ni rompe la petición: si falla, solo queda en el log de errores. Solo lo ven los ADMIN (panel → **Security log**, `GET /api/admin/security-events`, comprobado en el servidor), con filtros por tipo, usuario e IP y un aviso cuando una IP acumula 10 fallos de login, de código (del email o de la verificación en dos pasos) o de código de vinculación en la última hora, o una cuenta (o un identificador sin cuenta) 5. La limpieza diaria borra los eventos de más de **90 días**. La política de privacidad lo declara (fila "Registro de seguridad": interés legítimo, art. 6.1.f, 90 días).
 
 ---
 

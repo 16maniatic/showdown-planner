@@ -219,7 +219,8 @@ mismo día mientras lo pide otra vez a la API.
 **Backend.** Una API REST en Express, organizada por dominios (`auth`, `teams`, `generator`…), cada
 uno con su router. Toda entrada se valida con Zod, y los errores salen como JSON desde un único
 manejador. La sesión es una cookie `httpOnly` con un token aleatorio del que solo se guarda el hash;
-el login pide además un código por email salvo en un dispositivo de confianza. "Continue with Google
+el login pide además un código por email salvo en un dispositivo de confianza, o el de una app de
+autenticación (o un código de recuperación) si la cuenta tiene la verificación en dos pasos. "Continue with Google
 / Discord" usa el flujo OAuth 2.0 con `fetch` (sin Passport), con un `state` en cookie y PKCE, y
 crea la misma sesión; solo vincula una cuenta existente si el proveedor ha verificado su email y su
 dueño confirma con un código enviado a esa cuenta. Hay límites de
