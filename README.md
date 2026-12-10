@@ -287,7 +287,8 @@ la imagen de un equipo público). Los errores nunca se cachean.
   `MAIL_DAILY_LIMIT` (opcional), `TURNSTILE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
   `DISCORD_CLIENT_ID` y `DISCORD_CLIENT_SECRET` (opcionales: sin ellas no sale ese botón) y, para el
   build del frontend,
-  `VITE_TURNSTILE_SITE_KEY` y `VITE_PUBLIC_URL`. `DIRECT_URL` solo se usa para las migraciones.
+  `VITE_TURNSTILE_SITE_KEY`, `VITE_PUBLIC_URL` y, si se quiere analítica, `VITE_GA_ID` (Google
+  Analytics 4, solo tras aceptar las cookies). `DIRECT_URL` solo se usa para las migraciones.
 - **Dominio y correo:** el DNS del dominio está en Cloudflare y el dominio está verificado en Brevo
   (SPF y DKIM) para enviar desde una dirección propia.
 - **Idioma en la URL:** las páginas con prefijo (`/en/…`, `/es/…`) salen del sitio estático, cada
