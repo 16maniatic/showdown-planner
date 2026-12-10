@@ -236,7 +236,8 @@ referencia de qué es legal es siempre el validador de Showdown.
 esquema son:
 
 - Usuarios y seguridad: `User`, `OAuthAccount`, `Session`, `PendingRegistration`, `EmailCode`, `TrustedDevice`,
-  `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`, `SecurityEvent` (registro de seguridad, 90 días).
+  `PasswordReset`, `EmailChange`, `EmailChangeUndo`, `RoleChange`, `SecurityEvent` (registro de seguridad, 90 días),
+  y para la verificación en dos pasos (en desarrollo) `RecoveryCode`, `TwoFactorChallenge` y `TwoFactorRecovery`.
 - Catálogo: `Pokemon`, `PokemonTier`, `Move`, `Item`, `Ability`, `Learnset`, `PokemonSet`,
   `SetProposal`.
 - Formatos: `Generation`, `GameRuleset`, `BattleFormat`, `Metagame`, `Regulation`, `FormatRules`,
@@ -252,8 +253,9 @@ esquema son:
   de CPU, que en el hilo principal bloquearía al resto de peticiones. Si la cola se llena, la API
   responde 503.
 - La *limpieza* se ejecuta una vez al día en Vercel (Vercel Cron llama a `GET /api/cron/cleanup`) y
-  cada hora dentro de la API en la versión autoalojada: borra sesiones, códigos, enlaces y tickets
-  caducados, y aplica los plazos de conservación de la política de privacidad (registros sin
+  cada hora dentro de la API en la versión autoalojada: borra sesiones, códigos, enlaces, tickets,
+  segundos pasos de login y recuperaciones de la 2FA caducados, y las activaciones de la 2FA sin
+  confirmar a los 15 minutos, y aplica los plazos de conservación de la política de privacidad (registros sin
   confirmar, mensajes eliminados, propuestas decididas, registros de moderación).
 - Los emails se envían en segundo plano (en Vercel, con `waitUntil`), para que la respuesta no
   dependa del proveedor de correo.
@@ -283,7 +285,7 @@ la imagen de un equipo público). Los errores nunca se cachean.
   límites de peticiones.
 - **Variables de entorno** (solo nombres; los valores se configuran en Vercel y nunca se versionan):
   `DATABASE_URL`, `NODE_ENV`, `CLIENT_ORIGIN`, `PUBLIC_URL`, `TRUST_PROXY`, `CODE_SECRET`,
-  `CRON_SECRET`, `REDIS_URL`, `SMTP_URL`, `SMTP_URL_FALLBACK` (opcional), `MAIL_FROM`,
+  `TOTP_ENCRYPTION_KEY`, `CRON_SECRET`, `REDIS_URL`, `SMTP_URL`, `SMTP_URL_FALLBACK` (opcional), `MAIL_FROM`,
   `MAIL_DAILY_LIMIT` (opcional), `TURNSTILE_SECRET_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
   `DISCORD_CLIENT_ID` y `DISCORD_CLIENT_SECRET` (opcionales: sin ellas no sale ese botón) y, para el
   build del frontend,

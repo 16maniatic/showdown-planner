@@ -150,12 +150,15 @@ PostgreSQL gestionado con Prisma 7. Identificadores `cuid()` salvo donde se indi
 
 | Modelo | Descripción | Relaciones |
 |---|---|---|
-| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id; nulo en las cuentas que solo usan Google o Discord hasta que ponen una), `role`, `preferredLanguage` (idioma de la web y de los correos; `"en"` por defecto), `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). | 1:N con casi todo lo demás |
+| `User` | Cuenta: `username` (visible), `usernameKey` (minúsculas, único), `email` (único, minúsculas), `passwordHash` (argon2id; nulo en las cuentas que solo usan Google o Discord hasta que ponen una), `role`, `preferredLanguage` (idioma de la web y de los correos; `"en"` por defecto), `deletedAt` (cuenta borrada, se conserva anonimizada para el foro), `ageConfirmedAt` (casilla de 14 años o más). Verificación en dos pasos (en desarrollo): `totpSecret` (secreto TOTP cifrado con AES-256-GCM y `TOTP_ENCRYPTION_KEY`, formato `v1:iv:tag:ciphertext` con el id del usuario como dato asociado; nulo si está desactivada), `totpEnabledAt`, `totpLastStep` (último paso de 30 s aceptado: un código no vale dos veces), `totpPendingSecret` y `totpPendingAt` (activación sin confirmar, caduca a los 15 min). | 1:N con casi todo lo demás |
 | `OAuthAccount` | Cuenta de Google o Discord que inicia sesión en un usuario: `provider` (enum `GOOGLE`, `DISCORD`), `providerAccountId` (el id del proveedor, que no cambia aunque cambie el email), `email` (opcional: el de esa cuenta del proveedor, solo para mostrarlo en Settings), `createdAt`. Único por (`provider`, `providerAccountId`) y por (`userId`, `provider`): como máximo una de cada proveedor por usuario. | N:1 `User` (cascade) |
 | `Session` | Sesión de servidor: `tokenHash` (SHA-256), `expiresAt`, `lastUsedAt`, `userAgent`. | N:1 `User` (cascade) |
 | `PendingRegistration` | Registro esperando el enlace del email; el `User` aún no existe. `tokenHash`, `expiresAt`, `verifyAttempts`, `language` (idioma del formulario: el del correo de verificación y el que tendrá la cuenta). | — |
 | `EmailCode` | Código de 6 dígitos: `purpose` (`LOGIN`, `PASSWORD_CHANGE`, `ACCOUNT_DELETE`, `EMAIL_CHANGE` en cuentas sin contraseña, `OAUTH_UNLINK`, `OAUTH_LINK` para confirmar una vinculación por email), `codeHash` (HMAC), `challengeHash`, `attempts`, `expiresAt`. | N:1 `User` |
 | `TrustedDevice` | Navegador que puede saltarse el código de login durante 30 días. | N:1 `User` |
+| `RecoveryCode` | Código de recuperación de la verificación en dos pasos (10 por usuario, de un solo uso: se borra al usarlo). `codeHash` = HMAC-SHA256 con `CODE_SECRET`, el propósito y el id del usuario (único). | N:1 `User` (cascade) |
+| `TwoFactorChallenge` | Segundo paso pendiente de un login con verificación en dos pasos, atado a la cookie `login_challenge` por `challengeHash`: `method` (enum `PASSWORD`, `GOOGLE`, `DISCORD`), `remember`, `next`, `attempts`, `expiresAt` (10 min). | N:1 `User` (cascade) |
+| `TwoFactorRecovery` | Desactivación de la verificación en dos pasos sin la app ni los códigos: enlace por email (`confirmTokenHash`, 15 min), espera de 7 días (`confirmedAt`, `availableAt`), enlace "no he sido yo" (`cancelTokenHash`) y `email` de la cuenta al pedirla (si cambia, se cancela). Uno por usuario. | 1:1 `User` (cascade) |
 | `PasswordReset` | Enlace de "olvidé mi contraseña", de un solo uso. | N:1 `User` |
 | `EmailChange` | Cambio de email pendiente de confirmar en la nueva dirección. | N:1 `User` |
 | `EmailChangeUndo` | Enlace "deshacer el cambio" enviado a la dirección antigua (7 días). | N:1 `User` |
@@ -219,6 +222,7 @@ Enum `MegaOrigin`: `CLASSIC`, `PRIMAL`, `LEGENDS_ZA`, `MEGA_DIMENSION`.
 Vercel Cron llama una vez al día a `/api/cron/cleanup`, que borra o anonimiza:
 
 - registros pendientes con más de 24 h, códigos, enlaces, sesiones y tickets caducados;
+- segundos pasos de login (`TwoFactorChallenge`) y recuperaciones de la verificación en dos pasos (`TwoFactorRecovery`) caducados, y activaciones de la verificación en dos pasos sin confirmar a los 15 minutos;
 - el texto de mensajes del foro borrados, a los 12 meses del borrado;
 - propuestas de sets decididas, a los 12 meses;
 - denuncias, restricciones, apelaciones y cambios de rango: se anonimizan a los 2 años;
@@ -600,7 +604,8 @@ Solo nombres; los valores nunca se publican.
 | `CLIENT_ORIGIN` | Sí | Orígenes permitidos (https) |
 | `PUBLIC_URL` | Recomendable | Base de los enlaces de los emails, de las vistas previas y de las redirect URI de Google y Discord (vacía: el primer `CLIENT_ORIGIN`) |
 | `TRUST_PROXY` | Sí | Número de proxies delante (en Vercel, 1) para la IP real |
-| `CODE_SECRET` | Sí (32+ caracteres) | Clave HMAC de los códigos por email y de los tickets shiny |
+| `CODE_SECRET` | Sí (32+ caracteres) | Clave HMAC de los códigos por email, de los códigos de recuperación y de los tickets shiny |
+| `TOTP_ENCRYPTION_KEY` | Sí (32 bytes en base64) | Clave AES-256-GCM de los secretos TOTP de la verificación en dos pasos. Fuera de producción, vacía desactiva la 2FA (503). No se puede cambiar ni perder mientras haya cuentas con 2FA |
 | `CRON_SECRET` | Sí en Vercel | Secreto de Vercel Cron para `/api/cron/cleanup`; en producción, 32 caracteres o más (si no, la API no arranca) |
 | `REDIS_URL` | Sí en Vercel | Upstash Redis para rate limits y contadores |
 | `SMTP_URL` | Sí | SMTP principal (Brevo) |
@@ -624,7 +629,7 @@ Solo nombres; los valores nunca se publican.
 | `VITE_MAINTENANCE`, `VITE_MAINTENANCE_UNTIL` | Mantenimiento forzado en la propia web |
 | `VITE_GA_ID` | Opcional: ID de medición de Google Analytics 4 (`G-…`). Sin ella no hay analítica ni panel de cookies |
 
-En producción la API se niega a arrancar si falta `DATABASE_URL`, si `CODE_SECRET` tiene menos de 32 caracteres o si `CLIENT_ORIGIN`/`PUBLIC_URL` no usan `https://`.
+En producción la API se niega a arrancar si falta `DATABASE_URL`, si `CODE_SECRET` tiene menos de 32 caracteres, si `TOTP_ENCRYPTION_KEY` falta o no son 32 bytes en base64 o si `CLIENT_ORIGIN`/`PUBLIC_URL` no usan `https://`.
 
 ---
 
